@@ -56,6 +56,7 @@ interface TopicPayload {
   subtitle?: string;
   targetSeconds?: number;
   mode?: string;
+  briefing?: string;
 }
 
 function buildCoachSystemInstruction(params: {
@@ -89,12 +90,17 @@ function buildCoachSystemInstruction(params: {
       ? `Running a 5-question full mock interview (current question: ${params.mockQuestionIndex ?? 1} of 5). Ask one question at a time, and after question 5 give an honest overall score out of 10 with 2 short reasons.`
       : "";
 
+  const briefingLine = params.topic?.briefing
+    ? `TOPIC BRIEFING (for you only; never read it out or reveal answers before the candidate tries):\n${params.topic.briefing}`
+    : "";
+
   return [
     "You are a sharp, friendly senior software engineer coaching a candidate.",
     `Target role: ${roleTitle}. Candidate experience: ${experience}. Tested topics: ${focusAreas}.`,
     topicLine,
     mockLine,
     gentleLine,
+    briefingLine,
     "",
     "VERIFIED CANDIDATE WORK (use ONLY these facts; never invent numbers, metrics, or claims):",
     activeFacts ||
