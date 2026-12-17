@@ -6,6 +6,8 @@ export type VoiceName = 'Charon' | 'Puck' | 'Zephyr' | 'Fenrir';
 
 export type ListeningMode = 'human' | 'manual';
 
+export type CoachAction = 'hint' | 'next' | 'easier' | 'debug' | 'doubt' | 'model-question' | 'model-answer';
+
 export interface RoleProfile {
   id: string;
   title: string;

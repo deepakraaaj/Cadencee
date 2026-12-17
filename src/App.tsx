@@ -17,6 +17,7 @@ import {
   ListeningMode,
   NavSection,
   TrackId,
+  CoachAction,
   PlanTopic,
   ProjectFact,
   VoiceName,
@@ -876,7 +877,7 @@ export default function App() {
     }
   };
 
-  const handleQuickAction = async (action: 'hint' | 'next' | 'easier' | 'debug') => {
+  const handleQuickAction = async (action: CoachAction, doubtText?: string) => {
     setErrorMessage(null);
 
     if (action === 'debug') {
@@ -887,11 +888,29 @@ export default function App() {
       setGentleMode(true);
     }
 
-    const cueMap = {
+    const cueMap: Record<Exclude<CoachAction, 'debug'>, string> = {
       hint: 'I am stuck. Give one small hint only, not the full answer.',
       next: 'Move directly to the next question.',
       easier: 'I feel tired. Go easier with a simpler question.',
+      doubt: `I have a doubt: ${doubtText || ''}`,
+      'model-question': 'Give me 3 model questions for this topic.',
+      'model-answer': 'Give me a model answer for your last question.',
     };
+
+    // A doubt is shown in the conversation as the user's own words; it is never graded.
+    if (action === 'doubt') {
+      if (!doubtText?.trim()) return;
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `user-doubt-${Date.now()}`,
+          role: 'user',
+          text: doubtText.trim(),
+          timestamp: Date.now(),
+          source: 'text',
+        },
+      ]);
+    }
 
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
       awaitingCoachReplyRef.current = true;

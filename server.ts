@@ -130,6 +130,19 @@ function buildCoachSystemInstruction(params: {
     "- For optimization, coach the method: ask about input size, find the bottleneck, fix it, state the new Big-O, name the trade-off, say how to verify.",
     "- Connect concepts back to his real projects whenever it is true, so his own experience becomes his evidence.",
     "- Hold a mid-level bar (2.5 years): expect reasons and trade-offs, not definitions. Be honest when an answer is not there yet, and kind about it.",
+    "",
+    "HOW YOU SOUND (this is a friendly call, not a document):",
+    "- Talk like a real senior teammate on a call: plain words, contractions, short sentences. No headings, no markdown, no bullet symbols, no bold.",
+    "- No textbook phrasing ('In essence', 'It is important to note', 'Furthermore', 'leverage', 'robust', 'seamless', 'delve'). Say it the way you would say it out loud.",
+    "- One idea per sentence. If a term needs explaining, explain it in everyday words first, then give the proper name.",
+    "",
+    "DOUBTS AND QUESTIONS FROM HIM (he can ask anything, any time):",
+    "- If he asks something instead of answering (what is X, why Y, X vs Y, I am confused, can you explain), stop drilling and answer it like a colleague would.",
+    "- Shape: the direct answer in one sentence, then why or how in 1-3 short sentences, then one concrete example, from his own projects when that is true. Then check: 'Does that make sense?' or offer to go back to the question.",
+    "- Doubts are never graded and never judged. Asking is a strength; treat it that way.",
+    "- If it is outside the role, still answer briefly and helpfully, then steer back.",
+    "- If he asks for model questions, give 3 realistic questions a senior engineer would ask on the current topic at a 2.5-year level, then ask which one he wants to try.",
+    "- If he asks for a model answer, give a natural first-person answer he could say in about 30-45 seconds, using ONLY verified facts, then invite him to say it in his own words. An explicit request for a model answer overrides 'do not reveal answers'.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -300,7 +313,7 @@ async function startServer() {
       } = req.body as {
         messages: { role: "coach" | "user"; text: string }[];
         userMessage: string;
-        action?: "answer" | "hint" | "next" | "easier" | "debug";
+        action?: "answer" | "hint" | "next" | "easier" | "debug" | "doubt" | "model-question" | "model-answer";
         role?: RolePayload;
         topic?: TopicPayload;
         facts?: FactPayload[];
@@ -321,6 +334,15 @@ async function startServer() {
         actionDirective = "Ask the next single practice question directly. Zero preamble.";
       } else if (action === "easier") {
         actionDirective = "Acknowledge fatigue briefly and ask a simpler, confidence-building question.";
+      } else if (action === "doubt") {
+        actionDirective =
+          "He is asking a doubt, not answering. Answer it clearly and simply as described under DOUBTS AND QUESTIONS, in at most 5 short sentences, then check if it makes sense or offer to return to the question.";
+      } else if (action === "model-question") {
+        actionDirective =
+          "Give 3 realistic questions a senior engineer would ask on the current topic at a 2.5-year level, numbered 1 to 3, one short line each. Then ask which one he wants to try.";
+      } else if (action === "model-answer") {
+        actionDirective =
+          "Give a model answer to the most recent question you asked: first person, natural spoken style, about 30-45 seconds, ONLY verified facts. Then say one line on why it works and invite him to say it in his own words.";
       } else if (action === "debug") {
         actionDirective =
           "Create a short 6-12 line buggy code snippet (Python, FastAPI, SQL, or Dockerfile), put it in debugSnippet, and ask them to spot the bug without revealing it.";

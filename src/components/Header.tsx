@@ -77,12 +77,12 @@ export function Header({
             {isLiveConnected ? (
               <>
                 <MicOff className="w-4 h-4 shrink-0" />
-                <span>End Live Voice</span>
+                <span>End Call</span>
               </>
             ) : (
               <>
                 <Mic className="w-4 h-4 shrink-0" />
-                <span>{isConnecting ? 'Connecting...' : 'Start Live Voice'}</span>
+                <span>{isConnecting ? 'Connecting...' : 'Start Call'}</span>
               </>
             )}
           </button>
