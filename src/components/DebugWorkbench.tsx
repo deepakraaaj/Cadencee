@@ -14,7 +14,7 @@ export function DebugWorkbench({
 }: DebugWorkbenchProps) {
   return (
     <section
-      aria-label="Debugging problem snippet"
+      aria-label="Code problem"
       className="border border-slate-200 rounded-xl bg-white overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-4 bg-slate-50">
@@ -35,7 +35,7 @@ export function DebugWorkbench({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>{isLoading ? 'Generating...' : 'New Buggy Snippet'}</span>
+          <span>{isLoading ? 'Generating...' : 'New Problem'}</span>
         </button>
       </div>
 

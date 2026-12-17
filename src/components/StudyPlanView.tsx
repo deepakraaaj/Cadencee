@@ -1,5 +1,5 @@
 import { ArrowRight, Check } from 'lucide-react';
-import { PLAN_DAYS, PLAN_TOPICS } from '../data/coachData';
+import { PLAN_TRACKS, PLAN_TOPICS } from '../data/coachData';
 import { PlanTopic } from '../types/coach';
 
 interface StudyPlanViewProps {
@@ -20,10 +20,10 @@ export function StudyPlanView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 text-balance">
-            Three-Day Interview Prep Plan
+            Practice Tracks
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Structured around Python, APIs, SQL, AWS (S3, Lambda, SQS), Docker, Linux, and debugging.
+            Your projects, optimizing code, justifying your choices, and Python with AWS.
           </p>
         </div>
         <div className="text-sm text-slate-600 font-mono tabular-nums shrink-0">
@@ -32,15 +32,15 @@ export function StudyPlanView({
       </div>
 
       <div className="space-y-8">
-        {PLAN_DAYS.map((day, dayIndex) => {
-          const topics = PLAN_TOPICS.filter((t) => t.dayId === day.id);
+        {PLAN_TRACKS.map((track, trackIndex) => {
+          const topics = PLAN_TOPICS.filter((t) => t.trackId === track.id);
           return (
-            <section key={day.id} className="space-y-3">
+            <section key={track.id} className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                 <h2 className="font-display text-lg font-semibold text-slate-900">
-                  0{dayIndex + 1}. {day.label}
+                  0{trackIndex + 1}. {track.label}
                 </h2>
-                <p className="text-sm text-slate-500">{day.summary}</p>
+                <p className="text-sm text-slate-500">{track.summary}</p>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">

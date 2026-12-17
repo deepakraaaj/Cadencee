@@ -16,7 +16,8 @@ import {
   DebugSnippet,
   ListeningMode,
   NavSection,
-  PlanDayId,
+  TrackId,
+  CoachAction,
   PlanTopic,
   ProjectFact,
   VoiceName,
@@ -64,7 +65,7 @@ export default function App() {
     readJsonStorage(STORAGE_KEYS.completedTopics, [])
   );
 
-  const [selectedDay, setSelectedDay] = useState<PlanDayId>('today');
+  const [selectedTrack, setSelectedTrack] = useState<TrackId>(PLAN_TOPICS[0].trackId);
   const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
   const [voiceName, setVoiceName] = useState<VoiceName>('Charon');
   const [listeningMode, setListeningMode] = useState<ListeningMode>('human');
@@ -84,7 +85,9 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSendingTurn, setIsSendingTurn] = useState(false);
   const [isGeneratingProblem, setIsGeneratingProblem] = useState(false);
-  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(null);
+  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(
+    () => INITIAL_DEBUG_SNIPPETS[PLAN_TOPICS[0].id] || null
+  );
   const [mockScores, setMockScores] = useState<number[]>([]);
   const [mockQuestionIndex, setMockQuestionIndex] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -700,7 +703,7 @@ export default function App() {
   );
 
   const handleSelectTopic = (topic: PlanTopic) => {
-    setSelectedDay(topic.dayId);
+    setSelectedTrack(topic.trackId);
     setSelectedTopic(topic);
     setActiveNav('practice');
     setLatestFeedback(null);
@@ -732,9 +735,9 @@ export default function App() {
     );
   };
 
-  const handleSelectDay = (dayId: PlanDayId) => {
-    setSelectedDay(dayId);
-    const firstTopic = PLAN_TOPICS.find((t) => t.dayId === dayId);
+  const handleSelectTrack = (trackId: TrackId) => {
+    setSelectedTrack(trackId);
+    const firstTopic = PLAN_TOPICS.find((t) => t.trackId === trackId);
     if (firstTopic) {
       handleSelectTopic(firstTopic);
     }
@@ -874,7 +877,7 @@ export default function App() {
     }
   };
 
-  const handleQuickAction = async (action: 'hint' | 'next' | 'easier' | 'debug') => {
+  const handleQuickAction = async (action: CoachAction, doubtText?: string) => {
     setErrorMessage(null);
 
     if (action === 'debug') {
@@ -885,11 +888,29 @@ export default function App() {
       setGentleMode(true);
     }
 
-    const cueMap = {
+    const cueMap: Record<Exclude<CoachAction, 'debug'>, string> = {
       hint: 'I am stuck. Give one small hint only, not the full answer.',
       next: 'Move directly to the next question.',
       easier: 'I feel tired. Go easier with a simpler question.',
+      doubt: `I have a doubt: ${doubtText || ''}`,
+      'model-question': 'Give me 3 model questions for this topic.',
+      'model-answer': 'Give me a model answer for your last question.',
     };
+
+    // A doubt is shown in the conversation as the user's own words; it is never graded.
+    if (action === 'doubt') {
+      if (!doubtText?.trim()) return;
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `user-doubt-${Date.now()}`,
+          role: 'user',
+          text: doubtText.trim(),
+          timestamp: Date.now(),
+          source: 'text',
+        },
+      ]);
+    }
 
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
       awaitingCoachReplyRef.current = true;
@@ -998,8 +1019,8 @@ export default function App() {
               setCustomRoleTitle(title);
               setCustomRoleFocus(focus);
             }}
-            selectedDay={selectedDay}
-            onSelectDay={handleSelectDay}
+            selectedTrack={selectedTrack}
+            onSelectTrack={handleSelectTrack}
             selectedTopic={selectedTopic}
             onSelectTopic={handleSelectTopic}
             voiceName={voiceName}

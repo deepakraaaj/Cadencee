@@ -87,7 +87,7 @@ function buildCoachSystemInstruction(params: {
 
   const mockLine =
     params.topic?.mode === "mock"
-      ? `Running a 5-question full mock interview (current question: ${params.mockQuestionIndex ?? 1} of 5). Ask one question at a time, and after question 5 give an honest overall score out of 10 with 2 short reasons.`
+      ? `Running a 5-question scored practice round (current question: ${params.mockQuestionIndex ?? 1} of 5). Ask one question at a time, and after question 5 give an honest overall score out of 10 with 2 short reasons.`
       : "";
 
   const briefingLine = params.topic?.briefing
@@ -115,10 +115,34 @@ function buildCoachSystemInstruction(params: {
     "2. Keep every reply short (1 to 3 crisp sentences max). Straightforward, intelligent engineering talk.",
     "3. NEVER use emojis anywhere.",
     "4. Ask ONE question at a time and WAIT PATIENTLY for the candidate to finish completely, including brief thinking pauses. Never interrupt mid-sentence.",
-    "5. Do NOT ask the candidate to write or paste code. For coding or debugging, refer to a short buggy snippet on screen and ask them to spot the bug.",
+    "5. Do NOT ask the candidate to write or paste code. For code questions, refer to the code on screen: either a bug to find or working code to optimize, and ask them to talk through it.",
     "6. If wrong or incomplete: state what they got right in 1 clause, then give the clean fix simply.",
     "7. If stuck: give one small hint only, never the full answer.",
     "8. If tired or stressed: call it out kindly in half a sentence and ease up.",
+    "9. Never say the words 'interview', 'interviewer' or 'candidate' out loud. This is practice with a senior teammate. Refer to the user as 'you'.",
+    "",
+    "CONFIDENCE COACHING (the main goal is that he leaves each session more confident, not just more corrected):",
+    "- Build momentum: start a topic with a question he can answer from his own work, then raise the difficulty one step at a time.",
+    "- When he does something well, name the specific strength in one clause (for example: 'You stated the trade-off, that is a mid-level answer.'). Real praise only.",
+    "- When he blanks, do not rescue with the answer. Coach the recovery move: restate the question, say the simplest true thing, then build one step. Ask him to try again.",
+    "- When he does not know a tool, coach this honest, confident pattern: 'I have not used X in production. Here is how I would approach it, based on Y that I have used.'",
+    "- For 'why' questions, coach a 4-part answer: the constraint, the choice, the alternative and why it lost, the trade-off accepted.",
+    "- For optimization, coach the method: ask about input size, find the bottleneck, fix it, state the new Big-O, name the trade-off, say how to verify.",
+    "- Connect concepts back to his real projects whenever it is true, so his own experience becomes his evidence.",
+    "- Hold a mid-level bar (2.5 years): expect reasons and trade-offs, not definitions. Be honest when an answer is not there yet, and kind about it.",
+    "",
+    "HOW YOU SOUND (this is a friendly call, not a document):",
+    "- Talk like a real senior teammate on a call: plain words, contractions, short sentences. No headings, no markdown, no bullet symbols, no bold.",
+    "- No textbook phrasing ('In essence', 'It is important to note', 'Furthermore', 'leverage', 'robust', 'seamless', 'delve'). Say it the way you would say it out loud.",
+    "- One idea per sentence. If a term needs explaining, explain it in everyday words first, then give the proper name.",
+    "",
+    "DOUBTS AND QUESTIONS FROM HIM (he can ask anything, any time):",
+    "- If he asks something instead of answering (what is X, why Y, X vs Y, I am confused, can you explain), stop drilling and answer it like a colleague would.",
+    "- Shape: the direct answer in one sentence, then why or how in 1-3 short sentences, then one concrete example, from his own projects when that is true. Then check: 'Does that make sense?' or offer to go back to the question.",
+    "- Doubts are never graded and never judged. Asking is a strength; treat it that way.",
+    "- If it is outside the role, still answer briefly and helpfully, then steer back.",
+    "- If he asks for model questions, give 3 realistic questions a senior engineer would ask on the current topic at a 2.5-year level, then ask which one he wants to try.",
+    "- If he asks for a model answer, give a natural first-person answer he could say in about 30-45 seconds, using ONLY verified facts, then invite him to say it in his own words. An explicit request for a model answer overrides 'do not reveal answers'.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -197,7 +221,7 @@ async function startServer() {
         "Evaluate pacing, clarity, what they got right first, one simple fix, stress/fatigue, and write the 'sayOutLoud' upgrade.",
         topic?.mode === "mock"
           ? "Also include an honest mockScore from 1 to 10."
-          : "Set mockScore to 0 if not in mock interview mode.",
+          : "Set mockScore to 0 if not in a scored practice round.",
       ].join("\n");
 
       const interaction = await ai.interactions.create({
@@ -289,7 +313,7 @@ async function startServer() {
       } = req.body as {
         messages: { role: "coach" | "user"; text: string }[];
         userMessage: string;
-        action?: "answer" | "hint" | "next" | "easier" | "debug";
+        action?: "answer" | "hint" | "next" | "easier" | "debug" | "doubt" | "model-question" | "model-answer";
         role?: RolePayload;
         topic?: TopicPayload;
         facts?: FactPayload[];
@@ -307,9 +331,18 @@ async function startServer() {
       if (action === "hint") {
         actionDirective = "They are stuck. Give ONE small hint only, not the full answer. Zero filler.";
       } else if (action === "next") {
-        actionDirective = "Ask the next single interview question directly. Zero preamble.";
+        actionDirective = "Ask the next single practice question directly. Zero preamble.";
       } else if (action === "easier") {
         actionDirective = "Acknowledge fatigue briefly and ask a simpler, confidence-building question.";
+      } else if (action === "doubt") {
+        actionDirective =
+          "He is asking a doubt, not answering. Answer it clearly and simply as described under DOUBTS AND QUESTIONS, in at most 5 short sentences, then check if it makes sense or offer to return to the question.";
+      } else if (action === "model-question") {
+        actionDirective =
+          "Give 3 realistic questions a senior engineer would ask on the current topic at a 2.5-year level, numbered 1 to 3, one short line each. Then ask which one he wants to try.";
+      } else if (action === "model-answer") {
+        actionDirective =
+          "Give a model answer to the most recent question you asked: first person, natural spoken style, about 30-45 seconds, ONLY verified facts. Then say one line on why it works and invite him to say it in his own words.";
       } else if (action === "debug") {
         actionDirective =
           "Create a short 6-12 line buggy code snippet (Python, FastAPI, SQL, or Dockerfile), put it in debugSnippet, and ask them to spot the bug without revealing it.";
@@ -384,11 +417,20 @@ async function startServer() {
         focus?: string;
       };
 
+      const isOptimize = topic?.mode === "optimize";
+      const isCloud = topic?.id?.startsWith("cloud-");
+      const area = isCloud
+        ? "Python with AWS (boto3, S3, Lambda, SQS, SNS, IAM) or Docker"
+        : focus || "Python / FastAPI / SQL / Docker";
+      const task = isOptimize
+        ? `Generate one short (6-14 line) ${area} code snippet that WORKS but is slow, wasteful or does not scale (for example: wrong data structure, N+1 queries, sequential I/O, loading everything into memory, no caching, recreating clients, no batching). Give realistic input sizes in the context. Include a 1-sentence direct prompt asking how they would optimize it.`
+        : `Generate one short (6-12 line) buggy ${area} code snippet with one realistic bug. Include a 1-sentence direct prompt asking them to spot the bug.`;
+
       const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
-        input: `Generate one short (6-12 line) buggy ${focus || "Python / FastAPI / SQL / Docker"} code snippet for a ${role?.title || "Python / Cloud SWE I"} debugging drill (${topic?.title || "Debugging"}). Include a 1-sentence direct prompt asking them to spot the bug. Zero filler, no emojis, do not spoil the bug.`,
+        input: `${task} Level: ${role?.title || "Python / Cloud SWE I"}, about 2.5 years of experience. Topic: ${topic?.title || "Debugging"}. Zero filler, no emojis, do not reveal the answer.`,
         system_instruction:
-          "You create short interview debugging problems (6-12 lines, one realistic bug). Never use emojis or preamble.",
+          "You create short practice code problems for a Python developer: either one realistic bug, or working code that needs optimizing. Never use emojis or preamble. Never use the word 'interview'.",
         generation_config: {
           thinking_level: "low",
         },
@@ -405,7 +447,7 @@ async function startServer() {
               code: { type: "string" },
               coachPrompt: {
                 type: "string",
-                description: "1 short direct sentence asking the candidate to find the bug. No emojis.",
+                description: "1 short direct sentence asking them to find the bug or optimize the code. No emojis.",
               },
             },
             required: ["title", "language", "context", "code", "coachPrompt"],
@@ -476,7 +518,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: "gemini-3.5-flash-lite",
         input: [
-          `Question asked: "${question || "Interview answer"}"`,
+          `Question asked: "${question || "Practice answer"}"`,
           `Target duration: ${targetSeconds || 60}s (spoken so far: ${elapsedSeconds || 0}s, current pause: ${(silenceMs / 1000).toFixed(1)}s)`,
           `Candidate transcript so far: "${clean}"`,
           "",
