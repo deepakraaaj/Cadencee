@@ -1,6 +1,6 @@
 {
   "name": "Cadence Coach",
-  "description": "Friendly live-voice interview practice coach with real-time pacing, clarity notes, and role-based technical drills.",
+  "description": "Friendly live-voice practice coach for explaining projects, optimizing code, justifying design choices, and Python on AWS, with pacing and clarity notes.",
   "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -14,13 +14,13 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { DebugWorkbench } from './DebugWorkbench';
 import { FeedbackDeck } from './FeedbackDeck';
-import { PLAN_DAYS, PLAN_TOPICS } from '../data/coachData';
+import { PLAN_TRACKS, PLAN_TOPICS } from '../data/coachData';
 import {
   ChatTurn,
   CoachingFeedback,
   DebugSnippet,
   ListeningMode,
-  PlanDayId,
+  TrackId,
   PlanTopic,
   RoleProfile,
   VoiceName,
@@ -33,8 +33,8 @@ interface PracticeStageProps {
   customRoleTitle: string;
   customRoleFocus: string;
   onChangeCustomRole: (title: string, focus: string) => void;
-  selectedDay: PlanDayId;
-  onSelectDay: (dayId: PlanDayId) => void;
+  selectedTrack: TrackId;
+  onSelectTrack: (trackId: TrackId) => void;
   selectedTopic: PlanTopic;
   onSelectTopic: (topic: PlanTopic) => void;
   voiceName: VoiceName;
@@ -85,8 +85,8 @@ export function PracticeStage({
   customRoleTitle,
   customRoleFocus,
   onChangeCustomRole,
-  selectedDay,
-  onSelectDay,
+  selectedTrack,
+  onSelectTrack,
   selectedTopic,
   onSelectTopic,
   voiceName,
@@ -130,7 +130,7 @@ export function PracticeStage({
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [turns.length, liveInputPreview, liveOutputPreview]);
 
-  const dayTopics = PLAN_TOPICS.filter((t) => t.dayId === selectedDay);
+  const trackTopics = PLAN_TOPICS.filter((t) => t.trackId === selectedTrack);
   const targetRatio = Math.min(100, Math.round((elapsedSeconds / selectedTopic.targetSeconds) * 100));
   const isOverTarget = elapsedSeconds > selectedTopic.targetSeconds;
 
@@ -156,7 +156,7 @@ export function PracticeStage({
   return (
     <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-6 space-y-6">
       <section
-        aria-label="Interview setup toolbar"
+        aria-label="Practice setup toolbar"
         className="bg-white border border-slate-200 rounded-xl p-4 space-y-4"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -279,27 +279,27 @@ export function PracticeStage({
 
         <div className="pt-3 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-            {PLAN_DAYS.map((day) => {
-              const active = selectedDay === day.id;
+            {PLAN_TRACKS.map((track) => {
+              const active = selectedTrack === track.id;
               return (
                 <button
-                  key={day.id}
+                  key={track.id}
                   type="button"
-                  onClick={() => onSelectDay(day.id)}
+                  onClick={() => onSelectTrack(track.id)}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {day.label}
+                  {track.label}
                 </button>
               );
             })}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {dayTopics.map((topic) => {
+            {trackTopics.map((topic) => {
               const active = selectedTopic.id === topic.id;
               return (
                 <button

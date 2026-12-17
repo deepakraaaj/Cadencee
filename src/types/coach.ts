@@ -1,6 +1,6 @@
 export type NavSection = 'practice' | 'plan' | 'facts' | 'notes';
 
-export type PlanDayId = 'today' | 'tomorrow' | 'friday';
+export type TrackId = 'projects' | 'optimize' | 'justify' | 'cloud' | 'rounds';
 
 export type VoiceName = 'Charon' | 'Puck' | 'Zephyr' | 'Fenrir';
 
@@ -25,12 +25,12 @@ export interface ProjectFact {
 
 export interface PlanTopic {
   id: string;
-  dayId: PlanDayId;
+  trackId: TrackId;
   title: string;
   subtitle: string;
   targetSeconds: number;
   starterPrompt: string;
-  mode: 'intro' | 'project' | 'technical' | 'debug' | 'mock' | 'revision';
+  mode: 'intro' | 'project' | 'technical' | 'debug' | 'optimize' | 'mock' | 'revision';
   briefing?: string;
 }
 

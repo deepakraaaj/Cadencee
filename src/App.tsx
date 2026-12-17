@@ -16,7 +16,7 @@ import {
   DebugSnippet,
   ListeningMode,
   NavSection,
-  PlanDayId,
+  TrackId,
   PlanTopic,
   ProjectFact,
   VoiceName,
@@ -64,7 +64,7 @@ export default function App() {
     readJsonStorage(STORAGE_KEYS.completedTopics, [])
   );
 
-  const [selectedDay, setSelectedDay] = useState<PlanDayId>('today');
+  const [selectedTrack, setSelectedTrack] = useState<TrackId>(PLAN_TOPICS[0].trackId);
   const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
   const [voiceName, setVoiceName] = useState<VoiceName>('Charon');
   const [listeningMode, setListeningMode] = useState<ListeningMode>('human');
@@ -84,7 +84,9 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSendingTurn, setIsSendingTurn] = useState(false);
   const [isGeneratingProblem, setIsGeneratingProblem] = useState(false);
-  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(null);
+  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(
+    () => INITIAL_DEBUG_SNIPPETS[PLAN_TOPICS[0].id] || null
+  );
   const [mockScores, setMockScores] = useState<number[]>([]);
   const [mockQuestionIndex, setMockQuestionIndex] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -700,7 +702,7 @@ export default function App() {
   );
 
   const handleSelectTopic = (topic: PlanTopic) => {
-    setSelectedDay(topic.dayId);
+    setSelectedTrack(topic.trackId);
     setSelectedTopic(topic);
     setActiveNav('practice');
     setLatestFeedback(null);
@@ -732,9 +734,9 @@ export default function App() {
     );
   };
 
-  const handleSelectDay = (dayId: PlanDayId) => {
-    setSelectedDay(dayId);
-    const firstTopic = PLAN_TOPICS.find((t) => t.dayId === dayId);
+  const handleSelectTrack = (trackId: TrackId) => {
+    setSelectedTrack(trackId);
+    const firstTopic = PLAN_TOPICS.find((t) => t.trackId === trackId);
     if (firstTopic) {
       handleSelectTopic(firstTopic);
     }
@@ -998,8 +1000,8 @@ export default function App() {
               setCustomRoleTitle(title);
               setCustomRoleFocus(focus);
             }}
-            selectedDay={selectedDay}
-            onSelectDay={handleSelectDay}
+            selectedTrack={selectedTrack}
+            onSelectTrack={handleSelectTrack}
             selectedTopic={selectedTopic}
             onSelectTopic={handleSelectTopic}
             voiceName={voiceName}

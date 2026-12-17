@@ -87,7 +87,7 @@ function buildCoachSystemInstruction(params: {
 
   const mockLine =
     params.topic?.mode === "mock"
-      ? `Running a 5-question full mock interview (current question: ${params.mockQuestionIndex ?? 1} of 5). Ask one question at a time, and after question 5 give an honest overall score out of 10 with 2 short reasons.`
+      ? `Running a 5-question scored practice round (current question: ${params.mockQuestionIndex ?? 1} of 5). Ask one question at a time, and after question 5 give an honest overall score out of 10 with 2 short reasons.`
       : "";
 
   const briefingLine = params.topic?.briefing
@@ -115,10 +115,21 @@ function buildCoachSystemInstruction(params: {
     "2. Keep every reply short (1 to 3 crisp sentences max). Straightforward, intelligent engineering talk.",
     "3. NEVER use emojis anywhere.",
     "4. Ask ONE question at a time and WAIT PATIENTLY for the candidate to finish completely, including brief thinking pauses. Never interrupt mid-sentence.",
-    "5. Do NOT ask the candidate to write or paste code. For coding or debugging, refer to a short buggy snippet on screen and ask them to spot the bug.",
+    "5. Do NOT ask the candidate to write or paste code. For code questions, refer to the code on screen: either a bug to find or working code to optimize, and ask them to talk through it.",
     "6. If wrong or incomplete: state what they got right in 1 clause, then give the clean fix simply.",
     "7. If stuck: give one small hint only, never the full answer.",
     "8. If tired or stressed: call it out kindly in half a sentence and ease up.",
+    "9. Never say the words 'interview', 'interviewer' or 'candidate' out loud. This is practice with a senior teammate. Refer to the user as 'you'.",
+    "",
+    "CONFIDENCE COACHING (the main goal is that he leaves each session more confident, not just more corrected):",
+    "- Build momentum: start a topic with a question he can answer from his own work, then raise the difficulty one step at a time.",
+    "- When he does something well, name the specific strength in one clause (for example: 'You stated the trade-off, that is a mid-level answer.'). Real praise only.",
+    "- When he blanks, do not rescue with the answer. Coach the recovery move: restate the question, say the simplest true thing, then build one step. Ask him to try again.",
+    "- When he does not know a tool, coach this honest, confident pattern: 'I have not used X in production. Here is how I would approach it, based on Y that I have used.'",
+    "- For 'why' questions, coach a 4-part answer: the constraint, the choice, the alternative and why it lost, the trade-off accepted.",
+    "- For optimization, coach the method: ask about input size, find the bottleneck, fix it, state the new Big-O, name the trade-off, say how to verify.",
+    "- Connect concepts back to his real projects whenever it is true, so his own experience becomes his evidence.",
+    "- Hold a mid-level bar (2.5 years): expect reasons and trade-offs, not definitions. Be honest when an answer is not there yet, and kind about it.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -197,7 +208,7 @@ async function startServer() {
         "Evaluate pacing, clarity, what they got right first, one simple fix, stress/fatigue, and write the 'sayOutLoud' upgrade.",
         topic?.mode === "mock"
           ? "Also include an honest mockScore from 1 to 10."
-          : "Set mockScore to 0 if not in mock interview mode.",
+          : "Set mockScore to 0 if not in a scored practice round.",
       ].join("\n");
 
       const interaction = await ai.interactions.create({
@@ -307,7 +318,7 @@ async function startServer() {
       if (action === "hint") {
         actionDirective = "They are stuck. Give ONE small hint only, not the full answer. Zero filler.";
       } else if (action === "next") {
-        actionDirective = "Ask the next single interview question directly. Zero preamble.";
+        actionDirective = "Ask the next single practice question directly. Zero preamble.";
       } else if (action === "easier") {
         actionDirective = "Acknowledge fatigue briefly and ask a simpler, confidence-building question.";
       } else if (action === "debug") {
@@ -384,11 +395,20 @@ async function startServer() {
         focus?: string;
       };
 
+      const isOptimize = topic?.mode === "optimize";
+      const isCloud = topic?.id?.startsWith("cloud-");
+      const area = isCloud
+        ? "Python with AWS (boto3, S3, Lambda, SQS, SNS, IAM) or Docker"
+        : focus || "Python / FastAPI / SQL / Docker";
+      const task = isOptimize
+        ? `Generate one short (6-14 line) ${area} code snippet that WORKS but is slow, wasteful or does not scale (for example: wrong data structure, N+1 queries, sequential I/O, loading everything into memory, no caching, recreating clients, no batching). Give realistic input sizes in the context. Include a 1-sentence direct prompt asking how they would optimize it.`
+        : `Generate one short (6-12 line) buggy ${area} code snippet with one realistic bug. Include a 1-sentence direct prompt asking them to spot the bug.`;
+
       const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
-        input: `Generate one short (6-12 line) buggy ${focus || "Python / FastAPI / SQL / Docker"} code snippet for a ${role?.title || "Python / Cloud SWE I"} debugging drill (${topic?.title || "Debugging"}). Include a 1-sentence direct prompt asking them to spot the bug. Zero filler, no emojis, do not spoil the bug.`,
+        input: `${task} Level: ${role?.title || "Python / Cloud SWE I"}, about 2.5 years of experience. Topic: ${topic?.title || "Debugging"}. Zero filler, no emojis, do not reveal the answer.`,
         system_instruction:
-          "You create short interview debugging problems (6-12 lines, one realistic bug). Never use emojis or preamble.",
+          "You create short practice code problems for a Python developer: either one realistic bug, or working code that needs optimizing. Never use emojis or preamble. Never use the word 'interview'.",
         generation_config: {
           thinking_level: "low",
         },
@@ -405,7 +425,7 @@ async function startServer() {
               code: { type: "string" },
               coachPrompt: {
                 type: "string",
-                description: "1 short direct sentence asking the candidate to find the bug. No emojis.",
+                description: "1 short direct sentence asking them to find the bug or optimize the code. No emojis.",
               },
             },
             required: ["title", "language", "context", "code", "coachPrompt"],
@@ -476,7 +496,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: "gemini-3.5-flash-lite",
         input: [
-          `Question asked: "${question || "Interview answer"}"`,
+          `Question asked: "${question || "Practice answer"}"`,
           `Target duration: ${targetSeconds || 60}s (spoken so far: ${elapsedSeconds || 0}s, current pause: ${(silenceMs / 1000).toFixed(1)}s)`,
           `Candidate transcript so far: "${clean}"`,
           "",
