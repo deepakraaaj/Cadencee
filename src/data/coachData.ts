@@ -106,6 +106,20 @@ export const PLAN_TRACKS: { id: TrackId; label: string; summary: string }[] = [
   },
 ];
 
+// Where every session starts: no topic yet, he chooses what to work on.
+export const OPEN_TOPIC: PlanTopic = {
+  id: 'open-session',
+  trackId: 'projects',
+  title: 'Open Session',
+  subtitle: 'Pick a topic below, say what you want on the call, or ask any doubt.',
+  targetSeconds: 60,
+  starterPrompt:
+    'What do you want to work on today? Your projects, optimizing code, why you chose things, Python with AWS, or any doubt you have.',
+  mode: 'technical',
+  briefing:
+    'Open session: no topic is chosen yet. Do not start a topic or ask a practice question on your own. Let him choose. When he names an area, call switch_topic with the closest topic. If he asks a doubt or wants to just talk something through, do that.',
+};
+
 // How every "why" answer should be built. Shared by several briefings.
 const WHY_FRAME =
   'A strong "why" answer has 4 parts: the requirement or constraint, the option chosen, the main alternative and why it lost, and the trade-off accepted. Push for all 4. When the candidate only says what they did, ask "and why that over X?".';

@@ -115,10 +115,10 @@ export function CallStage({
   const ringScale = youSpeaking ? 1 + Math.min(0.25, micLevel * 2) : 1;
 
   const caption = liveOutputPreview
-    ? { who: 'Coach', text: liveOutputPreview }
+    ? { who: 'Arjun', text: liveOutputPreview }
     : liveInputPreview
       ? { who: 'You', text: liveInputPreview }
-      : { who: 'Coach', text: currentQuestion };
+      : { who: 'Arjun', text: currentQuestion };
 
   return (
     <section aria-label="Practice call" className="bg-slate-950 rounded-2xl overflow-hidden text-white">
@@ -146,11 +146,11 @@ export function CallStage({
               <span className="absolute w-28 h-28 rounded-full bg-emerald-400/20 animate-ping" aria-hidden="true" />
             )}
             <span className="relative w-20 h-20 rounded-full bg-emerald-700 flex items-center justify-center text-2xl font-semibold">
-              SC
+              A
             </span>
           </div>
           <span className="absolute left-3 bottom-3 text-xs bg-black/50 px-2 py-1 rounded-md">
-            Senior Coach{coachSpeaking ? ' · speaking' : ''}
+            Arjun · coach{coachSpeaking ? ' · speaking' : ''}
           </span>
         </div>
 

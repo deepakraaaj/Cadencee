@@ -8,6 +8,7 @@ import {
   DEFAULT_PROJECT_FACTS,
   DEFAULT_ROLES,
   INITIAL_DEBUG_SNIPPETS,
+  OPEN_TOPIC,
   PLAN_TOPICS,
 } from './data/coachData';
 import {
@@ -84,8 +85,8 @@ export default function App() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [shared, setShared] = useState<SharedItem | null>(null);
 
-  const [selectedTrack, setSelectedTrack] = useState<TrackId>(PLAN_TOPICS[0].trackId);
-  const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
+  const [selectedTrack, setSelectedTrack] = useState<TrackId>(OPEN_TOPIC.trackId);
+  const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(OPEN_TOPIC);
   const [voiceName, setVoiceName] = useState<VoiceName>('Charon');
   const [listeningMode, setListeningMode] = useState<ListeningMode>('human');
   const [gentleMode, setGentleMode] = useState(false);
@@ -94,7 +95,7 @@ export default function App() {
     {
       id: 'welcome-intro',
       role: 'coach',
-      text: PLAN_TOPICS[0].starterPrompt,
+      text: OPEN_TOPIC.starterPrompt,
       timestamp: Date.now(),
       source: 'text',
     },
@@ -104,9 +105,7 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSendingTurn, setIsSendingTurn] = useState(false);
   const [isGeneratingProblem, setIsGeneratingProblem] = useState(false);
-  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(
-    () => INITIAL_DEBUG_SNIPPETS[PLAN_TOPICS[0].id] || null
-  );
+  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(null);
   const [mockScores, setMockScores] = useState<number[]>([]);
   const [mockQuestionIndex, setMockQuestionIndex] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -313,6 +312,47 @@ export default function App() {
 
     return () => window.clearInterval(interval);
   }, [isLiveConnected, listeningMode]);
+
+  // Safety net: if the coach goes quiet after he spoke, nudge it once, then
+  // reopen the mic so the call never gets stuck waiting.
+  useEffect(() => {
+    if (!isLiveConnected) return;
+    let waitingSince = 0;
+    let nudged = false;
+    const interval = window.setInterval(() => {
+      const ws = wsRef.current;
+      const coachActive =
+        (playerRef.current?.isPlaying() ?? false) || liveOutputBufferRef.current.trim().length > 0;
+      if (!awaitingCoachReplyRef.current || coachActive || ws?.readyState !== WebSocket.OPEN) {
+        waitingSince = 0;
+        nudged = false;
+        return;
+      }
+      if (!waitingSince) waitingSince = Date.now();
+      const waited = Date.now() - waitingSince;
+      if (waited > 9000 && !nudged) {
+        nudged = true;
+        const said = liveInputBufferRef.current.trim();
+        ws.send(
+          JSON.stringify({
+            type: 'text',
+            text: said
+              ? `I said: "${said}". Please reply to that now.`
+              : 'Please reply to what I just said. If you did not catch it, ask me to repeat it.',
+          })
+        );
+      } else if (waited > 20000) {
+        waitingSince = 0;
+        nudged = false;
+        awaitingCoachReplyRef.current = false;
+        turnCompleteReceivedRef.current = true;
+        lastVoiceActivityMsRef.current = 0;
+        ws.send(JSON.stringify({ type: 'activityStart' }));
+        setListeningHint('No reply came through. Say it again, or type it below.');
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isLiveConnected]);
 
   const analyzeAnswer = useCallback(
     async (questionAsked: string, userAnswer: string) => {
@@ -569,7 +609,11 @@ export default function App() {
           ws.send(
             JSON.stringify({
               type: 'text',
-              text: `Say a brief one-line hello (no filler) and ask this directly out loud: "${topicRef.current.starterPrompt}"`,
+              // Like a real call: say hello, then let him choose. Never jump into a topic.
+              text:
+                topicRef.current.id === OPEN_TOPIC.id
+                  ? 'The call just started. Say a warm, one-line hello like a teammate joining a call. Then ask what he wants to work on today: his projects, optimizing code, why he chose things, Python with AWS, or any doubt. Then stop and wait. Do not ask a practice question yet.'
+                  : `The call just started. Say a warm, one-line hello. Mention he is on "${topicRef.current.title}" and ask if he wants to start there or work on something else. Then stop and wait. Do not ask a practice question yet.`,
             })
           );
 
@@ -782,20 +826,47 @@ export default function App() {
       setMockQuestionIndex(1);
     }
 
-    setTurns([
-      {
-        id: `topic-${Date.now()}`,
-        role: 'coach',
-        text: topic.starterPrompt,
-        timestamp: Date.now(),
-        source: isLiveConnected ? 'voice' : 'text',
-      },
-    ]);
+    // The coach opens the topic in its own words: by voice on a call, or in
+    // the chat otherwise. Nothing scripted is shown.
+    setTurns([]);
+    const openCue = `He switched to "${topic.title}" (${topic.subtitle}). Open it in your own words, naturally, with one question that fits what you know about him so far. Do not read a scripted question.`;
+    if (isLiveConnected) {
+      syncLiveContext(topic, openCue);
+    } else {
+      void openTopicInChat(topic, openCue);
+    }
+  };
 
-    syncLiveContext(
-      topic,
-      `Switch topic now. Ask directly in 1-2 short sentences: "${topic.starterPrompt}"`
-    );
+  const openTopicInChat = async (topic: PlanTopic, cue: string) => {
+    setIsSendingTurn(true);
+    try {
+      const res = await fetch('/api/coach/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [],
+          userMessage: cue,
+          action: 'next',
+          role: roleRef.current,
+          topic,
+          facts: factsRef.current,
+          gentleMode: gentleModeRef.current,
+          mockQuestionIndex: 1,
+          topics: TOPIC_REFS,
+          revisit: revisitRef.current,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Coach could not open the topic.');
+      // Ignore the reply if he already moved to another topic.
+      if (topicRef.current.id !== topic.id) return;
+      setTurns([{ id: `coach-${Date.now()}`, role: 'coach', text: data.reply, timestamp: Date.now(), source: 'text' }]);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Coach could not open the topic.');
+      setTurns([{ id: `topic-${Date.now()}`, role: 'coach', text: topic.starterPrompt, timestamp: Date.now(), source: 'text' }]);
+    } finally {
+      setIsSendingTurn(false);
+    }
   };
 
   const handleSelectTrack = (trackId: TrackId) => {
