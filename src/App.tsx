@@ -313,6 +313,47 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [isLiveConnected, listeningMode]);
 
+  // Safety net: if the coach goes quiet after he spoke, nudge it once, then
+  // reopen the mic so the call never gets stuck waiting.
+  useEffect(() => {
+    if (!isLiveConnected) return;
+    let waitingSince = 0;
+    let nudged = false;
+    const interval = window.setInterval(() => {
+      const ws = wsRef.current;
+      const coachActive =
+        (playerRef.current?.isPlaying() ?? false) || liveOutputBufferRef.current.trim().length > 0;
+      if (!awaitingCoachReplyRef.current || coachActive || ws?.readyState !== WebSocket.OPEN) {
+        waitingSince = 0;
+        nudged = false;
+        return;
+      }
+      if (!waitingSince) waitingSince = Date.now();
+      const waited = Date.now() - waitingSince;
+      if (waited > 9000 && !nudged) {
+        nudged = true;
+        const said = liveInputBufferRef.current.trim();
+        ws.send(
+          JSON.stringify({
+            type: 'text',
+            text: said
+              ? `I said: "${said}". Please reply to that now.`
+              : 'Please reply to what I just said. If you did not catch it, ask me to repeat it.',
+          })
+        );
+      } else if (waited > 20000) {
+        waitingSince = 0;
+        nudged = false;
+        awaitingCoachReplyRef.current = false;
+        turnCompleteReceivedRef.current = true;
+        lastVoiceActivityMsRef.current = 0;
+        ws.send(JSON.stringify({ type: 'activityStart' }));
+        setListeningHint('No reply came through. Say it again, or type it below.');
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isLiveConnected]);
+
   const analyzeAnswer = useCallback(
     async (questionAsked: string, userAnswer: string) => {
       const cleanAnswer = userAnswer.trim();
@@ -785,20 +826,47 @@ export default function App() {
       setMockQuestionIndex(1);
     }
 
-    setTurns([
-      {
-        id: `topic-${Date.now()}`,
-        role: 'coach',
-        text: topic.starterPrompt,
-        timestamp: Date.now(),
-        source: isLiveConnected ? 'voice' : 'text',
-      },
-    ]);
+    // The coach opens the topic in its own words: by voice on a call, or in
+    // the chat otherwise. Nothing scripted is shown.
+    setTurns([]);
+    const openCue = `He switched to "${topic.title}" (${topic.subtitle}). Open it in your own words, naturally, with one question that fits what you know about him so far. Do not read a scripted question.`;
+    if (isLiveConnected) {
+      syncLiveContext(topic, openCue);
+    } else {
+      void openTopicInChat(topic, openCue);
+    }
+  };
 
-    syncLiveContext(
-      topic,
-      `Switch topic now. Ask directly in 1-2 short sentences: "${topic.starterPrompt}"`
-    );
+  const openTopicInChat = async (topic: PlanTopic, cue: string) => {
+    setIsSendingTurn(true);
+    try {
+      const res = await fetch('/api/coach/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [],
+          userMessage: cue,
+          action: 'next',
+          role: roleRef.current,
+          topic,
+          facts: factsRef.current,
+          gentleMode: gentleModeRef.current,
+          mockQuestionIndex: 1,
+          topics: TOPIC_REFS,
+          revisit: revisitRef.current,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Coach could not open the topic.');
+      // Ignore the reply if he already moved to another topic.
+      if (topicRef.current.id !== topic.id) return;
+      setTurns([{ id: `coach-${Date.now()}`, role: 'coach', text: data.reply, timestamp: Date.now(), source: 'text' }]);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Coach could not open the topic.');
+      setTurns([{ id: `topic-${Date.now()}`, role: 'coach', text: topic.starterPrompt, timestamp: Date.now(), source: 'text' }]);
+    } finally {
+      setIsSendingTurn(false);
+    }
   };
 
   const handleSelectTrack = (trackId: TrackId) => {
