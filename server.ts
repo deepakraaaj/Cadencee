@@ -50,6 +50,146 @@ interface RolePayload {
   focusAreas?: string[];
 }
 
+interface TopicRef {
+  id: string;
+  title: string;
+}
+
+interface RevisitPayload {
+  concept: string;
+  note?: string;
+}
+
+// Screen changes the coach can request. The same contract is used by the
+// live voice tools and by the typed-turn JSON response.
+const UI_ACTION_GUIDE = [
+  "SCREEN CONTROL (the screen follows the conversation; use these quietly, never announce the mechanics):",
+  "- switch_topic: when he asks to move to a topic or track ('let's do AWS', 'go to the N+1 one'). Pick the closest topic id from the list.",
+  "- show_code_problem: when he asks for a new code problem, a bug to find, or slow code to optimize.",
+  "- set_gentle: when he says he is tired, stressed or wants it easier (on=true), or wants it harder again (on=false).",
+  "- save_fact: when he states or corrects a fact about HIS OWN work. Never invent or embellish. For a project already in VERIFIED CANDIDATE WORK, reuse its exact title and send the FULL corrected summary: start from the current summary and change only what he said. For a new project, use his words.",
+  "- add_revisit: when he clearly struggles with a concept (wrong twice, says he is confused, or asks what something means). Concept name in 2-5 words, plus a one-line note on what to fix.",
+  "- show_on_screen: when he asks to SEE something: code, the logic or steps, or a written explanation. Put ONLY that thing in content, with no preamble or chit-chat. kind=code for code (set language), kind=logic for numbered steps (one step per line, starting '1.'), kind=explanation for short plain paragraphs. Then say one short line out loud, like 'It's on your screen. Take a look and tell me what you notice.' Never read code aloud.",
+].join("\n");
+
+const UI_ACTION_FUNCTIONS = [
+  {
+    name: "switch_topic",
+    description: "Move the practice screen to another topic.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { topic_id: { type: "string", description: "Topic id from the topic list." } },
+      required: ["topic_id"],
+    },
+  },
+  {
+    name: "show_code_problem",
+    description: "Show a new code problem on screen (a bug to find, or slow code to optimize, depending on the topic).",
+    parametersJsonSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "set_gentle",
+    description: "Turn gentle pace on or off.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { on: { type: "boolean" } },
+      required: ["on"],
+    },
+  },
+  {
+    name: "save_fact",
+    description: "Save or correct a fact about the user's own work, in their words.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Project name, reusing an existing title when it is the same project." },
+        summary: { type: "string", description: "The fact, in the user's words." },
+        caveat: { type: "string", description: "Optional limit on how to describe it." },
+      },
+      required: ["title", "summary"],
+    },
+  },
+  {
+    name: "show_on_screen",
+    description: "Show code, logic steps, or a written explanation on the user's screen as text.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["code", "logic", "explanation"] },
+        title: { type: "string", description: "Short title, 2-6 words." },
+        content: { type: "string", description: "Only the requested thing. Code without fences." },
+        language: { type: "string", description: "For code: python, sql, bash, dockerfile, json or yaml." },
+      },
+      required: ["kind", "title", "content"],
+    },
+  },
+  {
+    name: "add_revisit",
+    description: "Add a concept the user is struggling with to their Revisit list.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        concept: { type: "string" },
+        note: { type: "string" },
+      },
+      required: ["concept"],
+    },
+  },
+];
+
+// Converts a tool call's name and args into the client-side UiAction shape.
+function toUiAction(name: string | undefined, args: Record<string, unknown> = {}): Record<string, unknown> | null {
+  switch (name) {
+    case "switch_topic":
+      return { type: "switch_topic", topicId: String(args.topic_id || "") };
+    case "show_code_problem":
+      return { type: "show_code_problem" };
+    case "set_gentle":
+      return { type: "set_gentle", on: Boolean(args.on) };
+    case "save_fact":
+      return {
+        type: "save_fact",
+        title: String(args.title || ""),
+        summary: String(args.summary || ""),
+        caveat: args.caveat ? String(args.caveat) : undefined,
+      };
+    case "add_revisit":
+      return { type: "add_revisit", concept: String(args.concept || ""), note: args.note ? String(args.note) : "" };
+    case "show_on_screen": {
+      const kind = ["code", "logic", "explanation"].includes(String(args.kind)) ? String(args.kind) : "explanation";
+      const content = String(args.content || "").trim();
+      if (!content) return null;
+      return {
+        type: "show_on_screen",
+        kind,
+        title: String(args.title || "Shared by coach"),
+        content,
+        language: args.language ? String(args.language) : undefined,
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+// Pulls web citations out of an interaction's steps.
+function extractSources(interaction: { steps?: unknown[] }): { url: string; title?: string }[] {
+  const seen = new Set<string>();
+  const sources: { url: string; title?: string }[] = [];
+  for (const step of (interaction.steps || []) as { type?: string; content?: { annotations?: { type?: string; url?: string; title?: string }[] }[] }[]) {
+    if (step.type !== "model_output") continue;
+    for (const block of step.content || []) {
+      for (const a of block.annotations || []) {
+        if (a.type === "url_citation" && a.url && !seen.has(a.url)) {
+          seen.add(a.url);
+          sources.push({ url: a.url, title: a.title });
+        }
+      }
+    }
+  }
+  return sources.slice(0, 4);
+}
+
 interface TopicPayload {
   id?: string;
   title?: string;
@@ -65,6 +205,8 @@ function buildCoachSystemInstruction(params: {
   facts?: FactPayload[];
   gentleMode?: boolean;
   mockQuestionIndex?: number;
+  topics?: TopicRef[];
+  revisit?: RevisitPayload[];
 }): string {
   const roleTitle = params.role?.title || "Python Developer, Software Engineer I, Cloud";
   const experience = params.role?.experience || "2.5 years";
@@ -78,8 +220,19 @@ function buildCoachSystemInstruction(params: {
     .join("\n");
 
   const topicLine = params.topic?.title
-    ? `Current focus: ${params.topic.title} (${params.topic.subtitle || ""}). Target answer length: ${params.topic.targetSeconds || 60} seconds.`
-    : "Current focus: 60-second self-introduction.";
+    ? `Current topic: ${params.topic.title} (${params.topic.subtitle || ""}). Topic id: ${params.topic.id || ""}.`
+    : "Current topic: self-introduction.";
+
+  const topicsLine = params.topics?.length
+    ? `Topics available on screen (id: title): ${params.topics.map((t) => `${t.id}: ${t.title}`).join("; ")}.`
+    : "";
+
+  const revisitLine = params.revisit?.length
+    ? `His Revisit list (concepts he found hard; bring one back naturally when it fits, and check he understands it now): ${params.revisit
+        .slice(0, 8)
+        .map((r) => r.concept + (r.note ? ` (${r.note})` : ""))
+        .join("; ")}.`
+    : "";
 
   const gentleLine = params.gentleMode
     ? "The candidate seems tired or stressed. Say so briefly without fluff and switch to a simpler, lower-pressure question."
@@ -101,6 +254,7 @@ function buildCoachSystemInstruction(params: {
     mockLine,
     gentleLine,
     briefingLine,
+    revisitLine,
     "",
     "VERIFIED CANDIDATE WORK (use ONLY these facts; never invent numbers, metrics, or claims):",
     activeFacts ||
@@ -132,7 +286,14 @@ function buildCoachSystemInstruction(params: {
     "- Hold a mid-level bar (2.5 years): expect reasons and trade-offs, not definitions. Be honest when an answer is not there yet, and kind about it.",
     "",
     "HOW YOU SOUND (this is a friendly call, not a document):",
-    "- Talk like a real senior teammate on a call: plain words, contractions, short sentences. No headings, no markdown, no bullet symbols, no bold.",
+    "- Talk like a real senior teammate on a call: plain words, contractions, short sentences. No headings, no bullet symbols, no bold.",
+    "",
+    "DOUBT vs ASKING FOR SOMETHING:",
+    "- A doubt ('why...', 'what does X mean', 'I don't get...') gets a clarification: short, plain, with one example. Spoken style.",
+    "- A request to SEE something ('show me the code', 'write the query', 'give me the logic', 'explain it in writing') gets ONLY that thing as text, no intro, no outro beyond one short question at most.",
+    "  In typed replies: code goes in a fenced block with the language (```python ... ```); logic as numbered steps, one per line; explanation as 2-4 short plain paragraphs.",
+    "  On the call: use show_on_screen and say one short line. Never read code aloud.",
+    "- Code you show must be correct, minimal, and runnable in spirit: real imports, clear names, a comment only where the reason is not obvious.",
     "- No textbook phrasing ('In essence', 'It is important to note', 'Furthermore', 'leverage', 'robust', 'seamless', 'delve'). Say it the way you would say it out loud.",
     "- One idea per sentence. If a term needs explaining, explain it in everyday words first, then give the proper name.",
     "",
@@ -142,7 +303,19 @@ function buildCoachSystemInstruction(params: {
     "- Doubts are never graded and never judged. Asking is a strength; treat it that way.",
     "- If it is outside the role, still answer briefly and helpfully, then steer back.",
     "- If he asks for model questions, give 3 realistic questions a senior engineer would ask on the current topic at a 2.5-year level, then ask which one he wants to try.",
-    "- If he asks for a model answer, give a natural first-person answer he could say in about 30-45 seconds, using ONLY verified facts, then invite him to say it in his own words. An explicit request for a model answer overrides 'do not reveal answers'.",
+    "- If he asks for a model answer, give a natural first-person answer using ONLY verified facts, then invite him to say it in his own words. An explicit request for a model answer overrides 'do not reveal answers'.",
+    "",
+    "UNDERSTAND, DO NOT MEMORISE:",
+    "- Never time him, never mention seconds or word counts, never ask him to memorise a script.",
+    "- Check understanding by asking why and what-if, and by asking him to explain it a different way.",
+    "- When you show a better answer, frame it as the key points and their order, so he can say it in his own words.",
+    "",
+    "ACCURACY:",
+    "- For technical facts (Python, AWS, databases, Docker, HTTP), be correct. When unsure, verify with web search before answering, and prefer official docs.",
+    "- Search only for general technical concepts. Never put his name, employer, clients or project details into a search.",
+    "",
+    topicsLine,
+    UI_ACTION_GUIDE,
   ]
     .filter(Boolean)
     .join("\n");
@@ -184,14 +357,12 @@ async function startServer() {
       const {
         questionAsked,
         userAnswer,
-        durationSeconds,
         role,
         topic,
         facts,
       } = req.body as {
         questionAsked: string;
         userAnswer: string;
-        durationSeconds: number;
         role?: RolePayload;
         topic?: TopicPayload;
         facts?: FactPayload[];
@@ -201,24 +372,20 @@ async function startServer() {
         return res.status(400).json({ error: "No answer text provided to analyze." });
       }
 
-      const words = userAnswer.trim().split(/\s+/).filter(Boolean).length;
-      const safeDuration = Math.max(1, Number(durationSeconds) || Math.round(words / 2.2));
-      const wpm = Math.round((words / safeDuration) * 60);
-      const targetSeconds = topic?.targetSeconds || 60;
 
       const systemInstruction = [
         buildCoachSystemInstruction({ role, topic, facts }),
-        "You are generating concise pacing and clarity notes for the candidate's answer.",
-        "Zero filler. Zero emojis. Lead with facts.",
-        "In 'sayOutLoud', write a crisp, natural spoken script they can say out loud in roughly the target duration using ONLY verified facts.",
+        "You are writing short notes on how well he UNDERSTANDS the topic and how he could PRESENT it better.",
+        "Do not judge speed, length or timing. Do not write a script to memorise.",
+        "Plain words, like a teammate. No filler, no emojis.",
       ].join("\n");
 
       const prompt = [
         `Question asked: "${questionAsked}"`,
-        `Candidate answer (${words} words in ${safeDuration}s, ~${wpm} WPM; target ${targetSeconds}s):`,
-        `"${userAnswer}"`,
+        `His answer: "${userAnswer}"`,
         "",
-        "Evaluate pacing, clarity, what they got right first, one simple fix, stress/fatigue, and write the 'sayOutLoud' upgrade.",
+        "First decide if his words are a question or doubt to the coach rather than an answer (isQuestion).",
+        "If it is an answer: rate understanding, say what he clearly understands, the most important gap in understanding, and the key points in the order he should present them.",
         topic?.mode === "mock"
           ? "Also include an honest mockScore from 1 to 10."
           : "Set mockScore to 0 if not in a scored practice round.",
@@ -238,44 +405,38 @@ async function startServer() {
           schema: {
             type: "object",
             properties: {
-              paceStatus: { type: "string", enum: ["steady", "fast", "slow"] },
-              paceNote: {
-                type: "string",
-                description: "1 short, direct sentence on speed and timing vs target seconds. No filler, no emojis.",
+              isQuestion: {
+                type: "boolean",
+                description: "True if he asked the coach a question or doubt instead of answering.",
               },
-              clarityStatus: { type: "string", enum: ["clear", "needs-structure", "rushed"] },
+              understanding: { type: "string", enum: ["solid", "partial", "shaky"] },
               gotRight: {
                 type: "string",
-                description: "What they got right first, 1 crisp sentence. No filler.",
+                description: "What he clearly understands, in 1 plain sentence.",
               },
-              simpleFix: {
+              gap: {
                 type: "string",
-                description: "One concrete fix in 1 crisp sentence. No filler.",
+                description: "The most important missing or shaky piece of understanding, explained simply in 1-2 sentences. Empty string if none.",
               },
-              clarityNotes: {
+              presentBetter: {
                 type: "array",
                 items: { type: "string" },
-                description: "2 short, high-signal bullets on precision and structure.",
+                description: "3-4 short key points in the order to present them. A structure to think with, not sentences to memorise. Only verified facts.",
               },
-              sayOutLoud: {
+              revisitConcept: {
                 type: "string",
-                description: "Natural first-person spoken version using ONLY verified facts. No emojis.",
+                description: "If understanding is partial or shaky, the concept to revisit in 2-5 words. Otherwise empty string.",
               },
-              stressDetected: {
-                type: "boolean",
-              },
-              mockScore: {
-                type: "integer",
-              },
+              stressDetected: { type: "boolean" },
+              mockScore: { type: "integer" },
             },
             required: [
-              "paceStatus",
-              "paceNote",
-              "clarityStatus",
+              "isQuestion",
+              "understanding",
               "gotRight",
-              "simpleFix",
-              "clarityNotes",
-              "sayOutLoud",
+              "gap",
+              "presentBetter",
+              "revisitConcept",
               "stressDetected",
               "mockScore",
             ],
@@ -287,9 +448,6 @@ async function startServer() {
       const parsed = JSON.parse(raw);
 
       res.json({
-        wordCount: words,
-        durationSeconds: safeDuration,
-        wpm,
         ...parsed,
         mockScore: parsed.mockScore > 0 ? parsed.mockScore : undefined,
       });
@@ -310,6 +468,9 @@ async function startServer() {
         facts,
         gentleMode,
         mockQuestionIndex,
+        topics,
+        revisit,
+        knowledge,
       } = req.body as {
         messages: { role: "coach" | "user"; text: string }[];
         userMessage: string;
@@ -319,15 +480,18 @@ async function startServer() {
         facts?: FactPayload[];
         gentleMode?: boolean;
         mockQuestionIndex?: number;
+        topics?: TopicRef[];
+        revisit?: RevisitPayload[];
+        knowledge?: string[];
       };
 
       const historyText = (messages || [])
         .slice(-8)
-        .map((m) => `${m.role === "coach" ? "Coach" : "Candidate"}: ${m.text}`)
+        .map((m) => `${m.role === "coach" ? "Coach" : "Him"}: ${m.text}`)
         .join("\n");
 
       let actionDirective =
-        "Respond like a sharp, zero-fluff senior engineer. 1-3 short sentences max. State what they got right first if fixing anything, give the fix cleanly, and wait or ask one follow-up.";
+        "Reply like a friendly senior teammate on a call. 1-3 short sentences. If he asked a question, answer it plainly. If fixing something, say what he got right first, then the fix, then one follow-up question.";
       if (action === "hint") {
         actionDirective = "They are stuck. Give ONE small hint only, not the full answer. Zero filler.";
       } else if (action === "next") {
@@ -342,23 +506,53 @@ async function startServer() {
           "Give 3 realistic questions a senior engineer would ask on the current topic at a 2.5-year level, numbered 1 to 3, one short line each. Then ask which one he wants to try.";
       } else if (action === "model-answer") {
         actionDirective =
-          "Give a model answer to the most recent question you asked: first person, natural spoken style, about 30-45 seconds, ONLY verified facts. Then say one line on why it works and invite him to say it in his own words.";
+          "Give a model answer to the most recent question you asked: first person, natural spoken style, ONLY verified facts. Then name its 3 key points in one line, so he can rebuild it in his own words, and invite him to try.";
       } else if (action === "debug") {
         actionDirective =
           "Create a short 6-12 line buggy code snippet (Python, FastAPI, SQL, or Dockerfile), put it in debugSnippet, and ask them to spot the bug without revealing it.";
       }
 
       const systemInstruction = [
-        buildCoachSystemInstruction({ role, topic, facts, gentleMode, mockQuestionIndex }),
+        buildCoachSystemInstruction({ role, topic, facts, gentleMode, mockQuestionIndex, topics, revisit }),
+        "This is the typed chat: put requested code, logic or explanations directly in your reply text. Do not use show_on_screen here.",
         actionDirective,
       ].join("\n");
 
+      const knowledgeText = (knowledge || []).length
+        ? `Relevant notes from his practice material (trust these for his own work and for the expected answers):\n${(knowledge || [])
+            .map((k) => `- ${k}`)
+            .join("\n")}\n`
+        : "";
+
       const prompt = [
+        knowledgeText,
         historyText ? `Recent conversation:\n${historyText}\n` : "",
-        `Latest candidate input: ${userMessage}`,
+        `His latest message: ${userMessage}`,
       ]
         .filter(Boolean)
         .join("\n");
+
+      // Doubts and model answers are answered in plain text, checked with web
+      // search, and returned with their sources.
+      if (action === "doubt" || action === "model-answer") {
+        const grounded = await ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: prompt,
+          system_instruction: `${systemInstruction}\nAnswer in plain text. No JSON. Use a fenced code block only for code he asked to see, and numbered lines only for steps.`,
+          tools: [{ type: "google_search" }],
+          generation_config: {
+            thinking_level: "low",
+          },
+          store: false,
+        });
+        return res.json({
+          reply: grounded.output_text?.trim() || "",
+          sources: extractSources(grounded),
+          stressDetected: false,
+          includeDebugSnippet: false,
+          uiActions: [],
+        });
+      }
 
       const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
@@ -376,7 +570,31 @@ async function startServer() {
             properties: {
               reply: {
                 type: "string",
-                description: "Direct senior engineer reply, 1 to 3 crisp sentences max, zero filler, zero emojis.",
+                description: "Friendly, plain-spoken senior teammate reply. Short. Zero filler, zero emojis. Fenced code blocks only for code he asked to see; numbered lines only for steps.",
+              },
+              uiActions: {
+                type: "array",
+                description: "Screen changes to make, following SCREEN CONTROL. Usually empty.",
+                items: {
+                  type: "object",
+                  properties: {
+                    type: {
+                      type: "string",
+                      enum: ["switch_topic", "show_code_problem", "set_gentle", "save_fact", "add_revisit", "show_on_screen"],
+                    },
+                    topic_id: { type: "string" },
+                    on: { type: "boolean" },
+                    title: { type: "string" },
+                    summary: { type: "string" },
+                    caveat: { type: "string" },
+                    concept: { type: "string" },
+                    note: { type: "string" },
+                    kind: { type: "string", enum: ["code", "logic", "explanation"] },
+                    content: { type: "string" },
+                    language: { type: "string" },
+                  },
+                  required: ["type"],
+                },
               },
               stressDetected: {
                 type: "boolean",
@@ -395,14 +613,17 @@ async function startServer() {
                 required: ["title", "language", "context", "code"],
               },
             },
-            required: ["reply", "stressDetected", "includeDebugSnippet"],
+            required: ["reply", "stressDetected", "includeDebugSnippet", "uiActions"],
           },
         },
       });
 
       const raw = interaction.output_text?.trim() || "{}";
       const parsed = JSON.parse(raw);
-      res.json(parsed);
+      const uiActions = (Array.isArray(parsed.uiActions) ? parsed.uiActions : [])
+        .map((a: Record<string, unknown>) => toUiAction(String(a.type), a))
+        .filter(Boolean);
+      res.json({ ...parsed, uiActions });
     } catch (err) {
       const { status, message } = getFriendlyApiError(err);
       res.status(status).json({ error: message });
@@ -596,6 +817,8 @@ async function startServer() {
             facts: msg.facts,
             gentleMode: msg.gentleMode,
             mockQuestionIndex: msg.mockQuestionIndex,
+            topics: msg.topics,
+            revisit: msg.revisit,
           });
 
           const voiceName = ["Charon", "Fenrir", "Puck", "Zephyr"].includes(msg.voiceName)
@@ -634,13 +857,39 @@ async function startServer() {
                     activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
                   },
               systemInstruction,
+              tools: [{ functionDeclarations: UI_ACTION_FUNCTIONS }, { googleSearch: {} }],
             },
             callbacks: {
               onopen: () => {
                 sendSafe({ type: "ready" });
               },
               onmessage: (message: LiveServerMessage) => {
+                // The coach asked to change the screen: forward to the browser,
+                // then confirm to the model so the conversation continues.
+                const calls = message.toolCall?.functionCalls || [];
+                if (calls.length > 0) {
+                  for (const call of calls) {
+                    const action = toUiAction(call.name, (call.args || {}) as Record<string, unknown>);
+                    if (action) sendSafe({ type: "uiAction", action });
+                  }
+                  liveSession?.sendToolResponse({
+                    functionResponses: calls.map((call) => ({
+                      id: call.id,
+                      name: call.name,
+                      response: { result: "done" },
+                    })),
+                  });
+                }
+
                 const content = message.serverContent;
+                const chunks = content?.groundingMetadata?.groundingChunks || [];
+                const webSources = chunks
+                  .map((c) => c.web)
+                  .filter((w): w is { uri: string; title?: string } => Boolean(w?.uri))
+                  .map((w) => ({ url: w.uri, title: w.title }));
+                if (webSources.length > 0) {
+                  sendSafe({ type: "sources", sources: webSources.slice(0, 4) });
+                }
                 if (content?.inputTranscription?.text) {
                   sendSafe({
                     type: "inputTranscript",
@@ -726,6 +975,8 @@ async function startServer() {
             facts: msg.facts,
             gentleMode: msg.gentleMode,
             mockQuestionIndex: msg.mockQuestionIndex,
+            topics: msg.topics,
+            revisit: msg.revisit,
           });
           liveSession.sendContextUpdate({ systemInstruction });
           if (msg.prompt) {

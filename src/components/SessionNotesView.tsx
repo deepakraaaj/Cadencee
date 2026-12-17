@@ -1,4 +1,4 @@
-import { Check, Copy, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { CoachingFeedback } from '../types/coach';
 
@@ -8,7 +8,6 @@ interface SessionNotesViewProps {
 }
 
 export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps) {
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
   const filtered = notes.filter((n) => {
@@ -17,20 +16,10 @@ export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps)
     return (
       n.questionAsked.toLowerCase().includes(q) ||
       n.userAnswer.toLowerCase().includes(q) ||
-      n.sayOutLoud.toLowerCase().includes(q) ||
+      (n.gap || n.simpleFix || '').toLowerCase().includes(q) ||
       n.roleTitle.toLowerCase().includes(q)
     );
   });
-
-  const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // ignore
-    }
-  };
 
   return (
     <div className="max-w-[1120px] mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -40,7 +29,7 @@ export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps)
             Saved Session Notes
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Review pacing metrics, clarity fixes, and spoken scripts from every practice answer.
+            What you understood, what to strengthen, and how to present it, from every practice answer.
           </p>
         </div>
 
@@ -71,7 +60,7 @@ export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps)
             {notes.length === 0 ? 'No practice notes saved yet.' : 'No notes match your search.'}
           </p>
           <p className="text-sm text-slate-500">
-            Complete a voice or typed answer in the Practice view to save pacing and clarity feedback here.
+            Answer a question on the call or in text, and your notes will show up here.
           </p>
         </div>
       ) : (
@@ -93,10 +82,6 @@ export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps)
                       minute: '2-digit',
                     })}
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{item.wpm} WPM</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{item.durationSeconds}s</span>
                   {item.mockScore !== undefined && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -107,18 +92,6 @@ export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps)
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleCopy(item.id, item.sayOutLoud)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-                >
-                  {copiedId === item.id ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{copiedId === item.id ? 'Copied script' : 'Copy script'}</span>
-                </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -135,19 +108,25 @@ export function SessionNotesView({ notes, onClearNotes }: SessionNotesViewProps)
 
                 <div className="space-y-2.5">
                   <div>
-                    <span className="text-xs font-medium text-emerald-700">What worked</span>
+                    <span className="text-xs font-medium text-emerald-700">What you understood</span>
                     <p className="text-sm text-slate-800 mt-0.5">{item.gotRight}</p>
                   </div>
-                  <div>
-                    <span className="text-xs font-medium text-slate-600">Simple fix</span>
-                    <p className="text-sm text-slate-800 mt-0.5">{item.simpleFix}</p>
-                  </div>
-                  <div className="pt-1">
-                    <span className="text-xs font-medium text-slate-900">Say this out loud</span>
-                    <p className="text-sm text-slate-800 mt-1 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
-                      {item.sayOutLoud}
-                    </p>
-                  </div>
+                  {(item.gap || item.simpleFix) && (
+                    <div>
+                      <span className="text-xs font-medium text-slate-600">Worth strengthening</span>
+                      <p className="text-sm text-slate-800 mt-0.5">{item.gap || item.simpleFix}</p>
+                    </div>
+                  )}
+                  {item.presentBetter?.length ? (
+                    <div className="pt-1">
+                      <span className="text-xs font-medium text-slate-900">Present it like this</span>
+                      <ol className="mt-1 space-y-1 bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm text-slate-800 list-decimal list-inside">
+                        {item.presentBetter.map((pt, i) => (
+                          <li key={i}>{pt}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </article>

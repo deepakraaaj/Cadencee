@@ -71,10 +71,6 @@ export function StudyPlanView({
                             <span className={`font-semibold ${isDone ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
                               {topic.title}
                             </span>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
-                            <span className="font-mono text-xs text-slate-500 tabular-nums">
-                              {topic.targetSeconds}s target
-                            </span>
                             {isCurrent && (
                               <>
                                 <span aria-hidden="true" className="text-slate-300">·</span>

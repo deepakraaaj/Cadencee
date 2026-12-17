@@ -20,14 +20,28 @@ import {
   CoachAction,
   PlanTopic,
   ProjectFact,
+  RevisitItem,
+  SharedItem,
+  SourceLink,
+  UiAction,
   VoiceName,
 } from './types/coach';
 import { downsampleTo16k, float32ToPcm16Base64, Pcm24kPlayer } from './utils/audio';
+import { retrieveKnowledge } from './utils/knowledge';
+
+const TOPIC_REFS = PLAN_TOPICS.map((t) => ({ id: t.id, title: t.title }));
+
+export interface Notice {
+  id: string;
+  text: string;
+  undo?: () => void;
+}
 
 const STORAGE_KEYS = {
   facts: 'cadence_coach_facts_v1',
   notes: 'cadence_coach_notes_v1',
   completedTopics: 'cadence_coach_completed_v1',
+  revisit: 'cadence_coach_revisit_v1',
   roleId: 'cadence_coach_role_v1',
   customRoleTitle: 'cadence_coach_custom_role_title_v1',
   customRoleFocus: 'cadence_coach_custom_role_focus_v1',
@@ -64,6 +78,11 @@ export default function App() {
   const [completedTopicIds, setCompletedTopicIds] = useState<string[]>(() =>
     readJsonStorage(STORAGE_KEYS.completedTopics, [])
   );
+  const [revisit, setRevisit] = useState<RevisitItem[]>(() =>
+    readJsonStorage(STORAGE_KEYS.revisit, [])
+  );
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [shared, setShared] = useState<SharedItem | null>(null);
 
   const [selectedTrack, setSelectedTrack] = useState<TrackId>(PLAN_TOPICS[0].trackId);
   const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
@@ -100,7 +119,6 @@ export default function App() {
   const [liveInputPreview, setLiveInputPreview] = useState('');
   const [liveOutputPreview, setLiveOutputPreview] = useState('');
   const [listeningHint, setListeningHint] = useState('');
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const selectedRole = useMemo(() => {
     const found = DEFAULT_ROLES.find((r) => r.id === selectedRoleId) || DEFAULT_ROLES[0];
@@ -141,6 +159,10 @@ export default function App() {
   const listeningModeRef = useRef(listeningMode);
   const turnsRef = useRef(turns);
   const mockIndexRef = useRef(mockQuestionIndex);
+  const revisitRef = useRef(revisit);
+  const pendingSourcesRef = useRef<SourceLink[]>([]);
+  const uiActionHandlerRef = useRef<(action: UiAction) => void>(() => {});
+  const addRevisitRef = useRef<(concept: string, note: string, fromDoubt?: boolean) => void>(() => {});
 
   useEffect(() => {
     roleRef.current = selectedRole;
@@ -163,6 +185,10 @@ export default function App() {
   useEffect(() => {
     mockIndexRef.current = mockQuestionIndex;
   }, [mockQuestionIndex]);
+  useEffect(() => {
+    revisitRef.current = revisit;
+    localStorage.setItem(STORAGE_KEYS.revisit, JSON.stringify(revisit));
+  }, [revisit]);
 
   useEffect(() => {
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
@@ -174,10 +200,12 @@ export default function App() {
           facts,
           gentleMode,
           mockQuestionIndex,
+          topics: TOPIC_REFS,
+          revisit,
         })
       );
     }
-  }, [isLiveConnected, selectedRole, selectedTopic, facts, gentleMode, mockQuestionIndex]);
+  }, [isLiveConnected, selectedRole, selectedTopic, facts, gentleMode, mockQuestionIndex, revisit]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.facts, JSON.stringify(facts));
@@ -195,16 +223,6 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.customRoleTitle, JSON.stringify(customRoleTitle));
     localStorage.setItem(STORAGE_KEYS.customRoleFocus, JSON.stringify(customRoleFocus));
   }, [customRoleTitle, customRoleFocus]);
-
-  useEffect(() => {
-    if (!isLiveConnected) return;
-    const interval = window.setInterval(() => {
-      if (timerActiveRef.current && answerStartMsRef.current) {
-        setElapsedSeconds(Math.floor((Date.now() - answerStartMsRef.current) / 1000));
-      }
-    }, 500);
-    return () => window.clearInterval(interval);
-  }, [isLiveConnected]);
 
   // Human-like semantic turn-taking detector
   useEffect(() => {
@@ -294,7 +312,7 @@ export default function App() {
   }, [isLiveConnected, listeningMode]);
 
   const analyzeAnswer = useCallback(
-    async (questionAsked: string, userAnswer: string, durationSeconds: number) => {
+    async (questionAsked: string, userAnswer: string) => {
       const cleanAnswer = userAnswer.trim();
       if (!cleanAnswer || cleanAnswer.split(/\s+/).length < 4) return;
 
@@ -306,7 +324,6 @@ export default function App() {
           body: JSON.stringify({
             questionAsked,
             userAnswer: cleanAnswer,
-            durationSeconds,
             role: roleRef.current,
             topic: topicRef.current,
             facts: factsRef.current,
@@ -317,6 +334,12 @@ export default function App() {
           throw new Error(data.error || 'Failed to analyze answer.');
         }
 
+        // A question or doubt is not graded; it goes on the Revisit list instead.
+        if (data.isQuestion) {
+          addRevisitRef.current(cleanAnswer, 'You asked about this', true);
+          return;
+        }
+
         const feedback: CoachingFeedback = {
           id: `fb-${Date.now()}`,
           questionAsked,
@@ -324,19 +347,18 @@ export default function App() {
           timestamp: Date.now(),
           topicId: topicRef.current.id,
           roleTitle: roleRef.current.shortLabel,
-          durationSeconds: data.durationSeconds,
-          wordCount: data.wordCount,
-          wpm: data.wpm,
-          paceStatus: data.paceStatus,
-          paceNote: data.paceNote,
-          clarityStatus: data.clarityStatus,
-          gotRight: data.gotRight,
-          simpleFix: data.simpleFix,
-          clarityNotes: Array.isArray(data.clarityNotes) ? data.clarityNotes : [],
-          sayOutLoud: data.sayOutLoud,
+          understanding: data.understanding || 'partial',
+          gotRight: data.gotRight || '',
+          gap: data.gap || '',
+          presentBetter: Array.isArray(data.presentBetter) ? data.presentBetter : [],
+          revisitConcept: data.revisitConcept || '',
           stressDetected: Boolean(data.stressDetected),
           mockScore: data.mockScore,
         };
+
+        if (feedback.revisitConcept && feedback.understanding !== 'solid') {
+          addRevisitRef.current(feedback.revisitConcept, feedback.gap);
+        }
 
         setLatestFeedback(feedback);
         setSavedNotes((prev) => [feedback, ...prev].slice(0, 50));
@@ -348,7 +370,7 @@ export default function App() {
           setMockScores((prev) => [...prev, feedback.mockScore!]);
         }
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : 'Unable to analyze pacing right now.');
+        setErrorMessage(err instanceof Error ? err.message : 'Unable to review that answer right now.');
       } finally {
         setIsAnalyzing(false);
       }
@@ -387,7 +409,7 @@ export default function App() {
     answerStartMsRef.current = null;
     timerActiveRef.current = false;
 
-    void analyzeAnswer(questionAsked, userText, elapsed);
+    void analyzeAnswer(questionAsked, userText);
   }, [analyzeAnswer]);
 
   const stopLiveVoice = useCallback(() => {
@@ -497,6 +519,8 @@ export default function App() {
             listeningMode: listeningModeRef.current,
             gentleMode: gentleModeRef.current,
             mockQuestionIndex: mockIndexRef.current,
+            topics: TOPIC_REFS,
+            revisit: revisitRef.current,
           })
         );
       };
@@ -511,7 +535,6 @@ export default function App() {
           timerActiveRef.current = true;
           awaitingCoachReplyRef.current = false;
           lastVoiceActivityMsRef.current = 0;
-          setElapsedSeconds(0);
 
           if (
             (listeningModeRef.current === 'manual' || listeningModeRef.current === 'human') &&
@@ -569,7 +592,6 @@ export default function App() {
           if (!answerStartMsRef.current) {
             answerStartMsRef.current = Date.now();
             timerActiveRef.current = true;
-            setElapsedSeconds(0);
           }
           lastVoiceActivityMsRef.current = Date.now();
           turnEpochRef.current += 1;
@@ -580,6 +602,10 @@ export default function App() {
           finalizeLiveUserTurnIfPending();
           liveOutputBufferRef.current = `${liveOutputBufferRef.current} ${msg.text}`.trim();
           setLiveOutputPreview(liveOutputBufferRef.current);
+        } else if (msg.type === 'uiAction' && msg.action) {
+          uiActionHandlerRef.current(msg.action as UiAction);
+        } else if (msg.type === 'sources' && Array.isArray(msg.sources)) {
+          pendingSourcesRef.current = msg.sources;
         } else if (msg.type === 'interrupted') {
           playerRef.current?.interrupt();
           setCoachSpeaking(false);
@@ -607,15 +633,16 @@ export default function App() {
                 text: coachText,
                 timestamp: Date.now(),
                 source: 'voice',
+                sources: pendingSourcesRef.current.length ? pendingSourcesRef.current : undefined,
               },
             ]);
+            pendingSourcesRef.current = [];
             liveOutputBufferRef.current = '';
             setLiveOutputPreview('');
           }
           if (!answerStartMsRef.current) {
             answerStartMsRef.current = Date.now();
             timerActiveRef.current = true;
-            setElapsedSeconds(0);
           }
         } else if (msg.type === 'error') {
           setErrorMessage(msg.error || 'Live voice connection failed.');
@@ -671,7 +698,6 @@ export default function App() {
     if (!answerStartMsRef.current) {
       answerStartMsRef.current = Date.now();
       timerActiveRef.current = true;
-      setElapsedSeconds(0);
     }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'activityStart' }));
@@ -694,6 +720,8 @@ export default function App() {
             facts: factsRef.current,
             gentleMode: gentleModeRef.current,
             mockQuestionIndex: mockIndexRef.current,
+            topics: TOPIC_REFS,
+            revisit: revisitRef.current,
             prompt: promptText,
           })
         );
@@ -705,9 +733,9 @@ export default function App() {
   const handleSelectTopic = (topic: PlanTopic) => {
     setSelectedTrack(topic.trackId);
     setSelectedTopic(topic);
+    setShared(null);
     setActiveNav('practice');
     setLatestFeedback(null);
-    setElapsedSeconds(0);
     answerStartMsRef.current = isLiveConnected ? Date.now() : null;
     timerActiveRef.current = isLiveConnected;
 
@@ -742,6 +770,89 @@ export default function App() {
       handleSelectTopic(firstTopic);
     }
   };
+
+  const addNotice = (text: string, undo?: () => void) => {
+    const id = `notice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setNotices((prev) => [...prev.slice(-2), { id, text, undo }]);
+    window.setTimeout(() => setNotices((prev) => prev.filter((n) => n.id !== id)), 8000);
+  };
+
+  const addRevisit = (concept: string, note: string, fromDoubt = false) => {
+    const clean = concept.trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    const label = clean.length > 80 ? `${clean.slice(0, 77)}...` : clean;
+    let added = false;
+    setRevisit((prev) => {
+      if (prev.some((r) => r.concept.toLowerCase() === label.toLowerCase())) return prev;
+      added = true;
+      return [
+        { id: `rv-${Date.now()}`, concept: label, note, topicId: topicRef.current.id, timestamp: Date.now() },
+        ...prev,
+      ].slice(0, 20);
+    });
+    if (added || !fromDoubt) addNotice(`Added to Revisit: ${label}`);
+  };
+  addRevisitRef.current = addRevisit;
+
+  // Applies a screen change the coach asked for, based on what the user said.
+  const applyUiAction = (action: UiAction) => {
+    switch (action.type) {
+      case 'switch_topic': {
+        const topic = PLAN_TOPICS.find((tp) => tp.id === action.topicId);
+        if (topic && topic.id !== topicRef.current.id) {
+          handleSelectTopic(topic);
+          addNotice(`Switched to ${topic.title}`);
+        }
+        break;
+      }
+      case 'show_code_problem':
+        void handleRequestNewSnippet();
+        addNotice('New code problem on screen');
+        break;
+      case 'set_gentle':
+        setGentleMode(action.on);
+        addNotice(action.on ? 'Gentle pace on' : 'Back to normal pace');
+        break;
+      case 'save_fact': {
+        const title = action.title.trim();
+        const summary = action.summary.trim();
+        if (!title || !summary) break;
+        const before = factsRef.current;
+        const index = before.findIndex((f) => f.title.toLowerCase() === title.toLowerCase());
+        const next =
+          index >= 0
+            ? before.map((f, i) =>
+                i === index
+                  ? { ...f, summary, constraints: action.caveat?.trim() || f.constraints, enabled: true }
+                  : f
+              )
+            : [
+                ...before,
+                { id: `fact-${Date.now()}`, title, summary, constraints: action.caveat?.trim() || '', enabled: true },
+              ];
+        setFacts(next);
+        addNotice(index >= 0 ? `Updated your facts: ${title}` : `Saved to your facts: ${title}`, () =>
+          setFacts(before)
+        );
+        break;
+      }
+      case 'add_revisit':
+        addRevisit(action.concept, action.note || '');
+        break;
+      case 'show_on_screen': {
+        setShared(action);
+        // Keep a copy in the conversation so it is still there after the panel closes.
+        const body =
+          action.kind === 'code' ? `\`\`\`${action.language || ''}\n${action.content}\n\`\`\`` : action.content;
+        setTurns((prev) => [
+          ...prev,
+          { id: `shared-${Date.now()}`, role: 'coach', text: `${action.title}\n${body}`, timestamp: Date.now(), source: 'voice' },
+        ]);
+        break;
+      }
+    }
+  };
+  uiActionHandlerRef.current = applyUiAction;
 
   const handleRequestNewSnippet = async () => {
     setIsGeneratingProblem(true);
@@ -821,12 +932,12 @@ export default function App() {
       awaitingCoachReplyRef.current = true;
       setListeningHint('');
       wsRef.current.send(JSON.stringify({ type: 'text', text }));
-      void analyzeAnswer(questionAsked, text, estDuration);
+      void analyzeAnswer(questionAsked, text);
       return;
     }
 
     setIsSendingTurn(true);
-    void analyzeAnswer(questionAsked, text, estDuration);
+    void analyzeAnswer(questionAsked, text);
 
     try {
       const res = await fetch('/api/coach/turn', {
@@ -841,6 +952,8 @@ export default function App() {
           facts,
           gentleMode,
           mockQuestionIndex,
+          topics: TOPIC_REFS,
+          revisit,
         }),
       });
       const data = await res.json();
@@ -848,6 +961,9 @@ export default function App() {
 
       if (data.stressDetected) {
         setGentleMode(true);
+      }
+      if (Array.isArray(data.uiActions)) {
+        data.uiActions.forEach((a: UiAction) => applyUiAction(a));
       }
       if (data.includeDebugSnippet && data.debugSnippet) {
         setDebugSnippet({
@@ -900,6 +1016,7 @@ export default function App() {
     // A doubt is shown in the conversation as the user's own words; it is never graded.
     if (action === 'doubt') {
       if (!doubtText?.trim()) return;
+      addRevisit(doubtText, 'You asked about this', true);
       setTurns((prev) => [
         ...prev,
         {
@@ -919,6 +1036,17 @@ export default function App() {
       return;
     }
 
+    const lastQuestion =
+      [...turnsRef.current].reverse().find((t) => t.role === 'coach')?.text || selectedTopic.starterPrompt;
+    const knowledge =
+      action === 'doubt' || action === 'model-answer'
+        ? retrieveKnowledge(
+            action === 'doubt' ? `${doubtText} ${selectedTopic.title}` : `${lastQuestion} ${selectedTopic.title}`,
+            facts,
+            PLAN_TOPICS
+          )
+        : [];
+
     setIsSendingTurn(true);
     try {
       const res = await fetch('/api/coach/turn', {
@@ -928,6 +1056,9 @@ export default function App() {
           messages: turnsRef.current.map((t) => ({ role: t.role, text: t.text })),
           userMessage: cueMap[action],
           action,
+          topics: TOPIC_REFS,
+          revisit,
+          knowledge,
           role: selectedRole,
           topic: selectedTopic,
           facts,
@@ -944,6 +1075,9 @@ export default function App() {
       if (action === 'next' && selectedTopic.mode === 'mock') {
         setMockQuestionIndex((idx) => Math.min(5, idx + 1));
       }
+      if (Array.isArray(data.uiActions)) {
+        data.uiActions.forEach((a: UiAction) => applyUiAction(a));
+      }
 
       setTurns((prev) => [
         ...prev,
@@ -953,6 +1087,7 @@ export default function App() {
           text: data.reply,
           timestamp: Date.now(),
           source: 'text',
+          sources: Array.isArray(data.sources) && data.sources.length ? data.sources : undefined,
         },
       ]);
     } catch (err) {
@@ -963,7 +1098,6 @@ export default function App() {
   };
 
   const handlePracticeAgain = () => {
-    setElapsedSeconds(0);
     answerStartMsRef.current = isLiveConnected ? Date.now() : null;
     timerActiveRef.current = isLiveConnected;
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
@@ -1041,7 +1175,12 @@ export default function App() {
             liveInputPreview={liveInputPreview}
             liveOutputPreview={liveOutputPreview}
             listeningHint={listeningHint}
-            elapsedSeconds={elapsedSeconds}
+            notices={notices}
+            onDismissNotice={(id) => setNotices((prev) => prev.filter((n) => n.id !== id))}
+            shared={shared}
+            onCloseShared={() => setShared(null)}
+            revisit={revisit}
+            onRemoveRevisit={(id) => setRevisit((prev) => prev.filter((r) => r.id !== id))}
             turns={turns}
             latestFeedback={latestFeedback}
             isAnalyzing={isAnalyzing}

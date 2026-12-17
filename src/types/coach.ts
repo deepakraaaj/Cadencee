@@ -68,16 +68,40 @@ export interface CoachingFeedback {
   timestamp: number;
   topicId: string;
   roleTitle: string;
-  durationSeconds: number;
-  wordCount: number;
-  wpm: number;
-  paceStatus: 'steady' | 'fast' | 'slow';
-  paceNote: string;
-  clarityStatus: 'clear' | 'needs-structure' | 'rushed';
+  understanding: 'solid' | 'partial' | 'shaky';
   gotRight: string;
-  simpleFix: string;
-  clarityNotes: string[];
-  sayOutLoud: string;
+  gap: string;
+  presentBetter: string[];
+  revisitConcept: string;
   stressDetected: boolean;
   mockScore?: number;
+  // Older saved notes may still carry these.
+  simpleFix?: string;
+  sayOutLoud?: string;
+}
+
+export interface RevisitItem {
+  id: string;
+  concept: string;
+  note: string;
+  topicId?: string;
+  timestamp: number;
+}
+
+// Changes the coach can make to the screen from what the user says.
+export type UiAction =
+  | { type: 'switch_topic'; topicId: string }
+  | { type: 'show_code_problem' }
+  | { type: 'set_gentle'; on: boolean }
+  | { type: 'save_fact'; title: string; summary: string; caveat?: string }
+  | { type: 'add_revisit'; concept: string; note?: string }
+  | SharedItem;
+
+// Something the coach puts on screen as text: code, logic steps, or an explanation.
+export interface SharedItem {
+  type: 'show_on_screen';
+  kind: 'code' | 'logic' | 'explanation';
+  title: string;
+  content: string;
+  language?: string;
 }
