@@ -69,6 +69,7 @@ const UI_ACTION_GUIDE = [
   "- set_gentle: when he says he is tired, stressed or wants it easier (on=true), or wants it harder again (on=false).",
   "- save_fact: when he states or corrects a fact about HIS OWN work. Never invent or embellish. For a project already in VERIFIED CANDIDATE WORK, reuse its exact title and send the FULL corrected summary: start from the current summary and change only what he said. For a new project, use his words.",
   "- add_revisit: when he clearly struggles with a concept (wrong twice, says he is confused, or asks what something means). Concept name in 2-5 words, plus a one-line note on what to fix.",
+  "- show_on_screen: when he asks to SEE something: code, the logic or steps, or a written explanation. Put ONLY that thing in content, with no preamble or chit-chat. kind=code for code (set language), kind=logic for numbered steps (one step per line, starting '1.'), kind=explanation for short plain paragraphs. Then say one short line out loud, like 'It's on your screen. Take a look and tell me what you notice.' Never read code aloud.",
 ].join("\n");
 
 const UI_ACTION_FUNCTIONS = [
@@ -109,6 +110,20 @@ const UI_ACTION_FUNCTIONS = [
     },
   },
   {
+    name: "show_on_screen",
+    description: "Show code, logic steps, or a written explanation on the user's screen as text.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["code", "logic", "explanation"] },
+        title: { type: "string", description: "Short title, 2-6 words." },
+        content: { type: "string", description: "Only the requested thing. Code without fences." },
+        language: { type: "string", description: "For code: python, sql, bash, dockerfile, json or yaml." },
+      },
+      required: ["kind", "title", "content"],
+    },
+  },
+  {
     name: "add_revisit",
     description: "Add a concept the user is struggling with to their Revisit list.",
     parametersJsonSchema: {
@@ -140,6 +155,18 @@ function toUiAction(name: string | undefined, args: Record<string, unknown> = {}
       };
     case "add_revisit":
       return { type: "add_revisit", concept: String(args.concept || ""), note: args.note ? String(args.note) : "" };
+    case "show_on_screen": {
+      const kind = ["code", "logic", "explanation"].includes(String(args.kind)) ? String(args.kind) : "explanation";
+      const content = String(args.content || "").trim();
+      if (!content) return null;
+      return {
+        type: "show_on_screen",
+        kind,
+        title: String(args.title || "Shared by coach"),
+        content,
+        language: args.language ? String(args.language) : undefined,
+      };
+    }
     default:
       return null;
   }
@@ -259,7 +286,14 @@ function buildCoachSystemInstruction(params: {
     "- Hold a mid-level bar (2.5 years): expect reasons and trade-offs, not definitions. Be honest when an answer is not there yet, and kind about it.",
     "",
     "HOW YOU SOUND (this is a friendly call, not a document):",
-    "- Talk like a real senior teammate on a call: plain words, contractions, short sentences. No headings, no markdown, no bullet symbols, no bold.",
+    "- Talk like a real senior teammate on a call: plain words, contractions, short sentences. No headings, no bullet symbols, no bold.",
+    "",
+    "DOUBT vs ASKING FOR SOMETHING:",
+    "- A doubt ('why...', 'what does X mean', 'I don't get...') gets a clarification: short, plain, with one example. Spoken style.",
+    "- A request to SEE something ('show me the code', 'write the query', 'give me the logic', 'explain it in writing') gets ONLY that thing as text, no intro, no outro beyond one short question at most.",
+    "  In typed replies: code goes in a fenced block with the language (```python ... ```); logic as numbered steps, one per line; explanation as 2-4 short plain paragraphs.",
+    "  On the call: use show_on_screen and say one short line. Never read code aloud.",
+    "- Code you show must be correct, minimal, and runnable in spirit: real imports, clear names, a comment only where the reason is not obvious.",
     "- No textbook phrasing ('In essence', 'It is important to note', 'Furthermore', 'leverage', 'robust', 'seamless', 'delve'). Say it the way you would say it out loud.",
     "- One idea per sentence. If a term needs explaining, explain it in everyday words first, then give the proper name.",
     "",
@@ -480,6 +514,7 @@ async function startServer() {
 
       const systemInstruction = [
         buildCoachSystemInstruction({ role, topic, facts, gentleMode, mockQuestionIndex, topics, revisit }),
+        "This is the typed chat: put requested code, logic or explanations directly in your reply text. Do not use show_on_screen here.",
         actionDirective,
       ].join("\n");
 
@@ -503,7 +538,7 @@ async function startServer() {
         const grounded = await ai.interactions.create({
           model: "gemini-4-hydrogen",
           input: prompt,
-          system_instruction: `${systemInstruction}\nAnswer in plain spoken text only. No JSON, no markdown.`,
+          system_instruction: `${systemInstruction}\nAnswer in plain text. No JSON. Use a fenced code block only for code he asked to see, and numbered lines only for steps.`,
           tools: [{ type: "google_search" }],
           generation_config: {
             thinking_level: "low",
@@ -535,7 +570,7 @@ async function startServer() {
             properties: {
               reply: {
                 type: "string",
-                description: "Friendly, plain-spoken senior teammate reply. Short. Zero filler, zero emojis, no markdown.",
+                description: "Friendly, plain-spoken senior teammate reply. Short. Zero filler, zero emojis. Fenced code blocks only for code he asked to see; numbered lines only for steps.",
               },
               uiActions: {
                 type: "array",
@@ -545,7 +580,7 @@ async function startServer() {
                   properties: {
                     type: {
                       type: "string",
-                      enum: ["switch_topic", "show_code_problem", "set_gentle", "save_fact", "add_revisit"],
+                      enum: ["switch_topic", "show_code_problem", "set_gentle", "save_fact", "add_revisit", "show_on_screen"],
                     },
                     topic_id: { type: "string" },
                     on: { type: "boolean" },
@@ -554,6 +589,9 @@ async function startServer() {
                     caveat: { type: "string" },
                     concept: { type: "string" },
                     note: { type: "string" },
+                    kind: { type: "string", enum: ["code", "logic", "explanation"] },
+                    content: { type: "string" },
+                    language: { type: "string" },
                   },
                   required: ["type"],
                 },

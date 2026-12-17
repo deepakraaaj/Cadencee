@@ -94,4 +94,14 @@ export type UiAction =
   | { type: 'show_code_problem' }
   | { type: 'set_gentle'; on: boolean }
   | { type: 'save_fact'; title: string; summary: string; caveat?: string }
-  | { type: 'add_revisit'; concept: string; note?: string };
+  | { type: 'add_revisit'; concept: string; note?: string }
+  | SharedItem;
+
+// Something the coach puts on screen as text: code, logic steps, or an explanation.
+export interface SharedItem {
+  type: 'show_on_screen';
+  kind: 'code' | 'logic' | 'explanation';
+  title: string;
+  content: string;
+  language?: string;
+}

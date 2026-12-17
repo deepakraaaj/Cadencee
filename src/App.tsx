@@ -21,6 +21,7 @@ import {
   PlanTopic,
   ProjectFact,
   RevisitItem,
+  SharedItem,
   SourceLink,
   UiAction,
   VoiceName,
@@ -81,6 +82,7 @@ export default function App() {
     readJsonStorage(STORAGE_KEYS.revisit, [])
   );
   const [notices, setNotices] = useState<Notice[]>([]);
+  const [shared, setShared] = useState<SharedItem | null>(null);
 
   const [selectedTrack, setSelectedTrack] = useState<TrackId>(PLAN_TOPICS[0].trackId);
   const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
@@ -731,6 +733,7 @@ export default function App() {
   const handleSelectTopic = (topic: PlanTopic) => {
     setSelectedTrack(topic.trackId);
     setSelectedTopic(topic);
+    setShared(null);
     setActiveNav('practice');
     setLatestFeedback(null);
     answerStartMsRef.current = isLiveConnected ? Date.now() : null;
@@ -836,6 +839,17 @@ export default function App() {
       case 'add_revisit':
         addRevisit(action.concept, action.note || '');
         break;
+      case 'show_on_screen': {
+        setShared(action);
+        // Keep a copy in the conversation so it is still there after the panel closes.
+        const body =
+          action.kind === 'code' ? `\`\`\`${action.language || ''}\n${action.content}\n\`\`\`` : action.content;
+        setTurns((prev) => [
+          ...prev,
+          { id: `shared-${Date.now()}`, role: 'coach', text: `${action.title}\n${body}`, timestamp: Date.now(), source: 'voice' },
+        ]);
+        break;
+      }
     }
   };
   uiActionHandlerRef.current = applyUiAction;
@@ -1163,6 +1177,8 @@ export default function App() {
             listeningHint={listeningHint}
             notices={notices}
             onDismissNotice={(id) => setNotices((prev) => prev.filter((n) => n.id !== id))}
+            shared={shared}
+            onCloseShared={() => setShared(null)}
             revisit={revisit}
             onRemoveRevisit={(id) => setRevisit((prev) => prev.filter((r) => r.id !== id))}
             turns={turns}

@@ -13,6 +13,8 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { CallStage } from './CallStage';
 import { DebugWorkbench } from './DebugWorkbench';
+import { RichText } from './RichText';
+import { SharedPanel } from './SharedPanel';
 import { FeedbackDeck } from './FeedbackDeck';
 import { PLAN_TRACKS, PLAN_TOPICS } from '../data/coachData';
 import type { Notice } from '../App';
@@ -26,6 +28,7 @@ import {
   PlanTopic,
   RevisitItem,
   RoleProfile,
+  SharedItem,
   VoiceName,
 } from '../types/coach';
 
@@ -60,6 +63,8 @@ interface PracticeStageProps {
   listeningHint: string;
   notices: Notice[];
   onDismissNotice: (id: string) => void;
+  shared: SharedItem | null;
+  onCloseShared: () => void;
   revisit: RevisitItem[];
   onRemoveRevisit: (id: string) => void;
   turns: ChatTurn[];
@@ -109,6 +114,8 @@ export function PracticeStage({
   listeningHint,
   notices,
   onDismissNotice,
+  shared,
+  onCloseShared,
   revisit,
   onRemoveRevisit,
   turns,
@@ -363,6 +370,8 @@ export function PracticeStage({
             onHearQuestionAloud={onHearQuestionAloud}
           />
 
+          {shared && <SharedPanel item={shared} onClose={onCloseShared} />}
+
           {notices.length > 0 && (
             <div aria-live="polite" className="space-y-2">
               {notices.map((n) => (
@@ -422,9 +431,7 @@ export function PracticeStage({
                     </span>
                     <span>{turn.source === 'voice' ? 'Voice' : 'Text'}</span>
                   </div>
-                  <p className="text-[15px] text-slate-800 leading-relaxed whitespace-pre-wrap">
-                    {turn.text}
-                  </p>
+                  <RichText text={turn.text} />
                   {turn.sources && turn.sources.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <span className="text-[11px] text-slate-500">Checked against:</span>
