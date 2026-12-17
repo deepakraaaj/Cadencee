@@ -39,7 +39,9 @@ export function float32ToPcm16Base64(float32Array: Float32Array): string {
 }
 
 export function pcm16Base64ToFloat32(base64: string): Float32Array {
-  const binary = atob(base64);
+  const normalized = base64.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
+  const binary = atob(padded);
   const len = binary.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
@@ -67,7 +69,11 @@ export class Pcm24kPlayer {
 
   public ensureContext(): AudioContext {
     if (!this.ctx || this.ctx.state === 'closed') {
-      this.ctx = new AudioContext({ sampleRate: 24000 });
+      try {
+        this.ctx = new AudioContext({ sampleRate: 24000 });
+      } catch {
+        this.ctx = new AudioContext();
+      }
       this.nextStartTime = 0;
     }
     if (this.ctx.state === 'suspended') {
@@ -94,7 +100,7 @@ export class Pcm24kPlayer {
 
     const now = ctx.currentTime;
     if (this.nextStartTime < now) {
-      this.nextStartTime = now + 0.02;
+      this.nextStartTime = now + 0.06;
     }
 
     source.start(this.nextStartTime);

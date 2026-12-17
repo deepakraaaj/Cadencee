@@ -736,6 +736,15 @@ async function startServer() {
         });
       }
 
+      const normalized = clean.toLowerCase().replace(/[.,!?]+$/g, "").trim();
+      if (
+        /^(hi|hello|hey|yes|yeah|yep|ready|i am ready|i'm ready|go ahead|can you hear me|hello can you hear me|okay|ok)$/.test(
+          normalized
+        )
+      ) {
+        return res.json({ complete: true, reason: "Greeting or check complete." });
+      }
+
       const interaction = await ai.interactions.create({
         model: "gemini-3.5-flash-lite",
         input: [
@@ -783,6 +792,7 @@ async function startServer() {
     let isClosing = false;
     let clientManagedTurn = true;
     let activityOpen = false;
+    let sentReady = false;
 
     const sendSafe = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === WebSocket.OPEN) {
@@ -829,6 +839,7 @@ async function startServer() {
             msg.listeningMode === "manual" || msg.listeningMode === "human";
           clientManagedTurn = isClientManagedTurn;
           activityOpen = false;
+          sentReady = false;
 
           liveSession = await liveAi.live.connect({
             model: "gemini-4-live",
@@ -857,13 +868,18 @@ async function startServer() {
                     activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
                   },
               systemInstruction,
-              tools: [{ functionDeclarations: UI_ACTION_FUNCTIONS }, { googleSearch: {} }],
+              tools: [{ functionDeclarations: UI_ACTION_FUNCTIONS }],
             },
             callbacks: {
               onopen: () => {
-                sendSafe({ type: "ready" });
+                // Wait for setupComplete before notifying client so any setup failure surfaces cleanly.
               },
               onmessage: (message: LiveServerMessage) => {
+                if (message.setupComplete && !sentReady) {
+                  sentReady = true;
+                  sendSafe({ type: "ready" });
+                }
+
                 // The coach asked to change the screen: forward to the browser,
                 // then confirm to the model so the conversation continues.
                 const calls = message.toolCall?.functionCalls || [];
@@ -923,19 +939,21 @@ async function startServer() {
                   error: err?.message || "Live voice connection encountered an error.",
                 });
               },
-              onclose: () => {
+              onclose: (event) => {
                 if (!isClosing) {
-                  sendSafe({ type: "closed" });
+                  if (!sentReady || (event?.code && event.code !== 1000)) {
+                    sendSafe({
+                      type: "error",
+                      error: event?.reason || "Live voice session closed unexpectedly. Please try again.",
+                    });
+                  } else {
+                    sendSafe({ type: "closed" });
+                  }
                 }
               },
             },
           });
 
-          if (msg.initialPrompt && liveSession) {
-            liveSession.sendRealtimeInput({
-              text: msg.initialPrompt,
-            });
-          }
           return;
         }
 

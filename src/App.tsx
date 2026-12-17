@@ -151,6 +151,7 @@ export default function App() {
   const turnCheckInFlightRef = useRef(false);
   const lastTurnCheckAtMsRef = useRef(0);
   const awaitingCoachReplyRef = useRef(false);
+  const turnCompleteReceivedRef = useRef(true);
 
   const roleRef = useRef(selectedRole);
   const topicRef = useRef(selectedTopic);
@@ -256,6 +257,7 @@ export default function App() {
       // If speaker paused silently for >= 5.5s after talking, treat turn as complete
       if (silenceMs >= 5500) {
         awaitingCoachReplyRef.current = true;
+        turnCompleteReceivedRef.current = false;
         setListeningHint('');
         wsRef.current.send(JSON.stringify({ type: 'activityEnd' }));
         return;
@@ -296,6 +298,7 @@ export default function App() {
 
         if (data.complete && wsRef.current?.readyState === WebSocket.OPEN) {
           awaitingCoachReplyRef.current = true;
+          turnCompleteReceivedRef.current = false;
           setListeningHint('');
           wsRef.current.send(JSON.stringify({ type: 'activityEnd' }));
         } else {
@@ -462,6 +465,7 @@ export default function App() {
     timerActiveRef.current = false;
     lastVoiceActivityMsRef.current = 0;
     awaitingCoachReplyRef.current = false;
+    turnCompleteReceivedRef.current = true;
     turnCheckInFlightRef.current = false;
   }, [finalizeLiveUserTurnIfPending]);
 
@@ -476,6 +480,14 @@ export default function App() {
     setIsConnecting(true);
 
     try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Microphone capture is not available in this browser context.');
+      }
+
+      const player = new Pcm24kPlayer();
+      player.ensureContext();
+      playerRef.current = player;
+
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -485,12 +497,18 @@ export default function App() {
       });
       mediaStreamRef.current = stream;
 
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      let inputCtx: AudioContext;
+      try {
+        inputCtx = new AudioContext({ sampleRate: 16000 });
+      } catch {
+        inputCtx = new AudioContext();
+      }
+      if (inputCtx.state === 'suspended') {
+        await inputCtx.resume();
+      }
       inputCtxRef.current = inputCtx;
 
-      const player = new Pcm24kPlayer();
-      player.ensureContext();
-      player.setOnIdle(() => {
+      const finishCoachTurn = () => {
         setCoachSpeaking(false);
         awaitingCoachReplyRef.current = false;
         lastVoiceActivityMsRef.current = 0;
@@ -501,14 +519,24 @@ export default function App() {
           wsRef.current.send(JSON.stringify({ type: 'activityStart' }));
           setListeningHint('Listening...');
         }
+      };
+
+      player.setOnIdle(() => {
+        if (!turnCompleteReceivedRef.current) {
+          return;
+        }
+        finishCoachTurn();
       });
-      playerRef.current = player;
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`);
       wsRef.current = ws;
+      let receivedReady = false;
+      let closedByError = false;
 
       ws.onopen = () => {
+        turnCompleteReceivedRef.current = false;
+        awaitingCoachReplyRef.current = true;
         ws.send(
           JSON.stringify({
             type: 'start',
@@ -529,20 +557,21 @@ export default function App() {
         const msg = JSON.parse(event.data);
 
         if (msg.type === 'ready') {
+          receivedReady = true;
           setIsConnecting(false);
           setIsLiveConnected(true);
           answerStartMsRef.current = Date.now();
           timerActiveRef.current = true;
-          awaitingCoachReplyRef.current = false;
+          awaitingCoachReplyRef.current = true;
+          turnCompleteReceivedRef.current = false;
           lastVoiceActivityMsRef.current = 0;
 
-          if (
-            (listeningModeRef.current === 'manual' || listeningModeRef.current === 'human') &&
-            wsRef.current?.readyState === WebSocket.OPEN
-          ) {
-            wsRef.current.send(JSON.stringify({ type: 'activityStart' }));
-            setListeningHint('Listening...');
-          }
+          ws.send(
+            JSON.stringify({
+              type: 'text',
+              text: `Say a brief one-line hello (no filler) and ask this directly out loud: "${topicRef.current.starterPrompt}"`,
+            })
+          );
 
           const source = inputCtx.createMediaStreamSource(stream);
           const processor = inputCtx.createScriptProcessor(4096, 1, 1);
@@ -566,7 +595,7 @@ export default function App() {
               !awaitingCoachReplyRef.current &&
               wsRef.current?.readyState === WebSocket.OPEN
             ) {
-              if (rms > 0.015) {
+              if (rms > 0.032) {
                 lastVoiceActivityMsRef.current = Date.now();
                 turnEpochRef.current += 1;
                 if (liveInputBufferRef.current.trim()) {
@@ -585,6 +614,7 @@ export default function App() {
           processorRef.current = processor;
         } else if (msg.type === 'audio' && msg.audio) {
           finalizeLiveUserTurnIfPending();
+          turnCompleteReceivedRef.current = false;
           playerRef.current?.enqueue(msg.audio);
           setCoachSpeaking(true);
           setListeningHint('');
@@ -608,20 +638,13 @@ export default function App() {
           pendingSourcesRef.current = msg.sources;
         } else if (msg.type === 'interrupted') {
           playerRef.current?.interrupt();
+          turnCompleteReceivedRef.current = true;
           setCoachSpeaking(false);
           awaitingCoachReplyRef.current = false;
         } else if (msg.type === 'turnComplete') {
+          turnCompleteReceivedRef.current = true;
           if (!playerRef.current?.isPlaying()) {
-            setCoachSpeaking(false);
-            awaitingCoachReplyRef.current = false;
-            lastVoiceActivityMsRef.current = 0;
-            if (
-              (listeningModeRef.current === 'manual' || listeningModeRef.current === 'human') &&
-              wsRef.current?.readyState === WebSocket.OPEN
-            ) {
-              wsRef.current.send(JSON.stringify({ type: 'activityStart' }));
-              setListeningHint('Listening...');
-            }
+            finishCoachTurn();
           }
           const coachText = liveOutputBufferRef.current.trim();
           if (coachText) {
@@ -645,6 +668,7 @@ export default function App() {
             timerActiveRef.current = true;
           }
         } else if (msg.type === 'error') {
+          closedByError = true;
           setErrorMessage(msg.error || 'Live voice connection failed.');
           stopLiveVoice();
         } else if (msg.type === 'closed') {
@@ -653,8 +677,16 @@ export default function App() {
       };
 
       ws.onerror = () => {
+        closedByError = true;
         setErrorMessage('Could not connect to live voice server. Please try again.');
         stopLiveVoice();
+      };
+
+      ws.onclose = () => {
+        if (!receivedReady && !closedByError && wsRef.current === ws) {
+          setErrorMessage('Call disconnected before connecting. Please try again.');
+          stopLiveVoice();
+        }
       };
     } catch (err) {
       setIsConnecting(false);
@@ -686,12 +718,14 @@ export default function App() {
   const handleFinishSpeaking = () => {
     if (!isLiveConnected || wsRef.current?.readyState !== WebSocket.OPEN) return;
     awaitingCoachReplyRef.current = true;
+    turnCompleteReceivedRef.current = false;
     setListeningHint('');
     wsRef.current.send(JSON.stringify({ type: 'activityEnd' }));
   };
 
   const handleInterruptCoach = () => {
     playerRef.current?.interrupt();
+    turnCompleteReceivedRef.current = true;
     setCoachSpeaking(false);
     awaitingCoachReplyRef.current = false;
     lastVoiceActivityMsRef.current = 0;
@@ -710,6 +744,7 @@ export default function App() {
       if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
         if (promptText) {
           awaitingCoachReplyRef.current = true;
+          turnCompleteReceivedRef.current = false;
           setListeningHint('');
         }
         wsRef.current.send(
@@ -892,6 +927,7 @@ export default function App() {
         ]);
         if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
           awaitingCoachReplyRef.current = true;
+          turnCompleteReceivedRef.current = false;
           setListeningHint('');
           wsRef.current.send(
             JSON.stringify({
@@ -930,6 +966,7 @@ export default function App() {
 
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
       awaitingCoachReplyRef.current = true;
+      turnCompleteReceivedRef.current = false;
       setListeningHint('');
       wsRef.current.send(JSON.stringify({ type: 'text', text }));
       void analyzeAnswer(questionAsked, text);
@@ -1031,6 +1068,7 @@ export default function App() {
 
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
       awaitingCoachReplyRef.current = true;
+      turnCompleteReceivedRef.current = false;
       setListeningHint('');
       wsRef.current.send(JSON.stringify({ type: 'text', text: cueMap[action] }));
       return;
@@ -1115,6 +1153,7 @@ export default function App() {
     const q = lastCoachTurn?.text || selectedTopic.starterPrompt;
     if (isLiveConnected && wsRef.current?.readyState === WebSocket.OPEN) {
       awaitingCoachReplyRef.current = true;
+      turnCompleteReceivedRef.current = false;
       setListeningHint('');
       wsRef.current.send(
         JSON.stringify({
