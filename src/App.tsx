@@ -8,6 +8,7 @@ import {
   DEFAULT_PROJECT_FACTS,
   DEFAULT_ROLES,
   INITIAL_DEBUG_SNIPPETS,
+  OPEN_TOPIC,
   PLAN_TOPICS,
 } from './data/coachData';
 import {
@@ -84,8 +85,8 @@ export default function App() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [shared, setShared] = useState<SharedItem | null>(null);
 
-  const [selectedTrack, setSelectedTrack] = useState<TrackId>(PLAN_TOPICS[0].trackId);
-  const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
+  const [selectedTrack, setSelectedTrack] = useState<TrackId>(OPEN_TOPIC.trackId);
+  const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(OPEN_TOPIC);
   const [voiceName, setVoiceName] = useState<VoiceName>('Charon');
   const [listeningMode, setListeningMode] = useState<ListeningMode>('human');
   const [gentleMode, setGentleMode] = useState(false);
@@ -94,7 +95,7 @@ export default function App() {
     {
       id: 'welcome-intro',
       role: 'coach',
-      text: PLAN_TOPICS[0].starterPrompt,
+      text: OPEN_TOPIC.starterPrompt,
       timestamp: Date.now(),
       source: 'text',
     },
@@ -104,9 +105,7 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSendingTurn, setIsSendingTurn] = useState(false);
   const [isGeneratingProblem, setIsGeneratingProblem] = useState(false);
-  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(
-    () => INITIAL_DEBUG_SNIPPETS[PLAN_TOPICS[0].id] || null
-  );
+  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(null);
   const [mockScores, setMockScores] = useState<number[]>([]);
   const [mockQuestionIndex, setMockQuestionIndex] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -569,7 +568,11 @@ export default function App() {
           ws.send(
             JSON.stringify({
               type: 'text',
-              text: `Say a brief one-line hello (no filler) and ask this directly out loud: "${topicRef.current.starterPrompt}"`,
+              // Like a real call: say hello, then let him choose. Never jump into a topic.
+              text:
+                topicRef.current.id === OPEN_TOPIC.id
+                  ? 'The call just started. Say a warm, one-line hello like a teammate joining a call. Then ask what he wants to work on today: his projects, optimizing code, why he chose things, Python with AWS, or any doubt. Then stop and wait. Do not ask a practice question yet.'
+                  : `The call just started. Say a warm, one-line hello. Mention he is on "${topicRef.current.title}" and ask if he wants to start there or work on something else. Then stop and wait. Do not ask a practice question yet.`,
             })
           );
 
