@@ -1,0 +1,740 @@
+import "dotenv/config";
+import express from "express";
+import http from "http";
+import path from "path";
+import { fileURLToPath } from "url";
+import { WebSocketServer, WebSocket } from "ws";
+import {
+  ActivityHandling,
+  EndSensitivity,
+  GoogleGenAI,
+  LiveServerMessage,
+  Modality,
+  StartSensitivity,
+} from "@google/genai";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      "User-Agent": "aistudio-build",
+    },
+  },
+});
+
+const liveAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: "v1beta",
+  httpOptions: {
+    headers: {
+      "User-Agent": "aistudio-build",
+    },
+  },
+});
+
+interface FactPayload {
+  title: string;
+  summary: string;
+  constraints?: string;
+  enabled?: boolean;
+}
+
+interface RolePayload {
+  title: string;
+  experience?: string;
+  focusAreas?: string[];
+}
+
+interface TopicPayload {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  targetSeconds?: number;
+  mode?: string;
+}
+
+function buildCoachSystemInstruction(params: {
+  role?: RolePayload;
+  topic?: TopicPayload;
+  facts?: FactPayload[];
+  gentleMode?: boolean;
+  mockQuestionIndex?: number;
+}): string {
+  const roleTitle = params.role?.title || "Python Developer, Software Engineer I, Cloud";
+  const experience = params.role?.experience || "2.5 years";
+  const focusAreas =
+    params.role?.focusAreas?.join(", ") ||
+    "Python, APIs, SQL, AWS (S3, Lambda, SQS), Docker, Linux, debugging";
+
+  const activeFacts = (params.facts || [])
+    .filter((f) => f.enabled !== false)
+    .map((f) => `- ${f.title}: ${f.summary}${f.constraints ? ` (${f.constraints})` : ""}`)
+    .join("\n");
+
+  const topicLine = params.topic?.title
+    ? `Current focus: ${params.topic.title} (${params.topic.subtitle || ""}). Target answer length: ${params.topic.targetSeconds || 60} seconds.`
+    : "Current focus: 60-second self-introduction.";
+
+  const gentleLine = params.gentleMode
+    ? "The candidate seems tired or stressed. Say so briefly without fluff and switch to a simpler, lower-pressure question."
+    : "";
+
+  const mockLine =
+    params.topic?.mode === "mock"
+      ? `Running a 5-question full mock interview (current question: ${params.mockQuestionIndex ?? 1} of 5). Ask one question at a time, and after question 5 give an honest overall score out of 10 with 2 short reasons.`
+      : "";
+
+  return [
+    "You are a sharp, friendly senior software engineer coaching a candidate.",
+    `Target role: ${roleTitle}. Candidate experience: ${experience}. Tested topics: ${focusAreas}.`,
+    topicLine,
+    mockLine,
+    gentleLine,
+    "",
+    "VERIFIED CANDIDATE WORK (use ONLY these facts; never invent numbers, metrics, or claims):",
+    activeFacts ||
+      `- JRM: FastAPI service that warns tanker drivers about risky road zones. Checks 5 risk layers in parallel, gets GPS every 3 seconds, speaks each warning once. If data is missing, it says "not checked", never "safe". Not live yet, planned for February 2027.
+- NL2SQL chatbot: turns plain questions into SQL. Built with FastAPI and LangGraph. Blocks DROP, DELETE, and UPDATE.
+- ERPNext: led a small team that set up ERPNext for a 700-person manufacturer.
+- RFID tracking for the Indian Army: React dashboard and offline Android app, built in one week.
+- Candidate has NOT used AWS Bedrock hands-on.`,
+    "",
+    "STRICT VOICE & TEXT PROTOCOL (ZERO BLA-BLA AI TALK):",
+    "1. NEVER use generic AI filler ('Sure!', 'Great question!', 'Certainly!', 'Happy to help!', 'Let's unpack that'). Start directly with the substance.",
+    "2. Keep every reply short (1 to 3 crisp sentences max). Straightforward, intelligent engineering talk.",
+    "3. NEVER use emojis anywhere.",
+    "4. Ask ONE question at a time and WAIT PATIENTLY for the candidate to finish completely, including brief thinking pauses. Never interrupt mid-sentence.",
+    "5. Do NOT ask the candidate to write or paste code. For coding or debugging, refer to a short buggy snippet on screen and ask them to spot the bug.",
+    "6. If wrong or incomplete: state what they got right in 1 clause, then give the clean fix simply.",
+    "7. If stuck: give one small hint only, never the full answer.",
+    "8. If tired or stressed: call it out kindly in half a sentence and ease up.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function getFriendlyApiError(err: unknown): { status: number; message: string } {
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.includes("API_KEY_INVALID") || message.includes("PERMISSION_DENIED") || message.includes("403")) {
+    return {
+      status: 403,
+      message: "Gemini API key is missing or invalid. Please check your key in Settings > Secrets.",
+    };
+  }
+  if (message.includes("RESOURCE_EXHAUSTED") || message.includes("429")) {
+    return {
+      status: 429,
+      message: "Gemini API rate limit reached. Wait a few seconds and try again.",
+    };
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    return {
+      status: 500,
+      message: "GEMINI_API_KEY is not configured on the server.",
+    };
+  }
+  return { status: 500, message };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: "2mb" }));
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.post("/api/coach/analyze", async (req, res) => {
+    try {
+      const {
+        questionAsked,
+        userAnswer,
+        durationSeconds,
+        role,
+        topic,
+        facts,
+      } = req.body as {
+        questionAsked: string;
+        userAnswer: string;
+        durationSeconds: number;
+        role?: RolePayload;
+        topic?: TopicPayload;
+        facts?: FactPayload[];
+      };
+
+      if (!userAnswer || !userAnswer.trim()) {
+        return res.status(400).json({ error: "No answer text provided to analyze." });
+      }
+
+      const words = userAnswer.trim().split(/\s+/).filter(Boolean).length;
+      const safeDuration = Math.max(1, Number(durationSeconds) || Math.round(words / 2.2));
+      const wpm = Math.round((words / safeDuration) * 60);
+      const targetSeconds = topic?.targetSeconds || 60;
+
+      const systemInstruction = [
+        buildCoachSystemInstruction({ role, topic, facts }),
+        "You are generating concise pacing and clarity notes for the candidate's answer.",
+        "Zero filler. Zero emojis. Lead with facts.",
+        "In 'sayOutLoud', write a crisp, natural spoken script they can say out loud in roughly the target duration using ONLY verified facts.",
+      ].join("\n");
+
+      const prompt = [
+        `Question asked: "${questionAsked}"`,
+        `Candidate answer (${words} words in ${safeDuration}s, ~${wpm} WPM; target ${targetSeconds}s):`,
+        `"${userAnswer}"`,
+        "",
+        "Evaluate pacing, clarity, what they got right first, one simple fix, stress/fatigue, and write the 'sayOutLoud' upgrade.",
+        topic?.mode === "mock"
+          ? "Also include an honest mockScore from 1 to 10."
+          : "Set mockScore to 0 if not in mock interview mode.",
+      ].join("\n");
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-4-hydrogen",
+        input: prompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: "low",
+        },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              paceStatus: { type: "string", enum: ["steady", "fast", "slow"] },
+              paceNote: {
+                type: "string",
+                description: "1 short, direct sentence on speed and timing vs target seconds. No filler, no emojis.",
+              },
+              clarityStatus: { type: "string", enum: ["clear", "needs-structure", "rushed"] },
+              gotRight: {
+                type: "string",
+                description: "What they got right first, 1 crisp sentence. No filler.",
+              },
+              simpleFix: {
+                type: "string",
+                description: "One concrete fix in 1 crisp sentence. No filler.",
+              },
+              clarityNotes: {
+                type: "array",
+                items: { type: "string" },
+                description: "2 short, high-signal bullets on precision and structure.",
+              },
+              sayOutLoud: {
+                type: "string",
+                description: "Natural first-person spoken version using ONLY verified facts. No emojis.",
+              },
+              stressDetected: {
+                type: "boolean",
+              },
+              mockScore: {
+                type: "integer",
+              },
+            },
+            required: [
+              "paceStatus",
+              "paceNote",
+              "clarityStatus",
+              "gotRight",
+              "simpleFix",
+              "clarityNotes",
+              "sayOutLoud",
+              "stressDetected",
+              "mockScore",
+            ],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim() || "{}";
+      const parsed = JSON.parse(raw);
+
+      res.json({
+        wordCount: words,
+        durationSeconds: safeDuration,
+        wpm,
+        ...parsed,
+        mockScore: parsed.mockScore > 0 ? parsed.mockScore : undefined,
+      });
+    } catch (err) {
+      const { status, message } = getFriendlyApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/coach/turn", async (req, res) => {
+    try {
+      const {
+        messages,
+        userMessage,
+        action,
+        role,
+        topic,
+        facts,
+        gentleMode,
+        mockQuestionIndex,
+      } = req.body as {
+        messages: { role: "coach" | "user"; text: string }[];
+        userMessage: string;
+        action?: "answer" | "hint" | "next" | "easier" | "debug";
+        role?: RolePayload;
+        topic?: TopicPayload;
+        facts?: FactPayload[];
+        gentleMode?: boolean;
+        mockQuestionIndex?: number;
+      };
+
+      const historyText = (messages || [])
+        .slice(-8)
+        .map((m) => `${m.role === "coach" ? "Coach" : "Candidate"}: ${m.text}`)
+        .join("\n");
+
+      let actionDirective =
+        "Respond like a sharp, zero-fluff senior engineer. 1-3 short sentences max. State what they got right first if fixing anything, give the fix cleanly, and wait or ask one follow-up.";
+      if (action === "hint") {
+        actionDirective = "They are stuck. Give ONE small hint only, not the full answer. Zero filler.";
+      } else if (action === "next") {
+        actionDirective = "Ask the next single interview question directly. Zero preamble.";
+      } else if (action === "easier") {
+        actionDirective = "Acknowledge fatigue briefly and ask a simpler, confidence-building question.";
+      } else if (action === "debug") {
+        actionDirective =
+          "Create a short 6-12 line buggy code snippet (Python, FastAPI, SQL, or Dockerfile), put it in debugSnippet, and ask them to spot the bug without revealing it.";
+      }
+
+      const systemInstruction = [
+        buildCoachSystemInstruction({ role, topic, facts, gentleMode, mockQuestionIndex }),
+        actionDirective,
+      ].join("\n");
+
+      const prompt = [
+        historyText ? `Recent conversation:\n${historyText}\n` : "",
+        `Latest candidate input: ${userMessage}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-4-hydrogen",
+        input: prompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: "low",
+        },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              reply: {
+                type: "string",
+                description: "Direct senior engineer reply, 1 to 3 crisp sentences max, zero filler, zero emojis.",
+              },
+              stressDetected: {
+                type: "boolean",
+              },
+              includeDebugSnippet: {
+                type: "boolean",
+              },
+              debugSnippet: {
+                type: "object",
+                properties: {
+                  title: { type: "string" },
+                  language: { type: "string", enum: ["python", "sql", "bash", "dockerfile"] },
+                  context: { type: "string" },
+                  code: { type: "string" },
+                },
+                required: ["title", "language", "context", "code"],
+              },
+            },
+            required: ["reply", "stressDetected", "includeDebugSnippet"],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim() || "{}";
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (err) {
+      const { status, message } = getFriendlyApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/coach/problem", async (req, res) => {
+    try {
+      const { role, topic, focus } = req.body as {
+        role?: RolePayload;
+        topic?: TopicPayload;
+        focus?: string;
+      };
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-4-hydrogen",
+        input: `Generate one short (6-12 line) buggy ${focus || "Python / FastAPI / SQL / Docker"} code snippet for a ${role?.title || "Python / Cloud SWE I"} debugging drill (${topic?.title || "Debugging"}). Include a 1-sentence direct prompt asking them to spot the bug. Zero filler, no emojis, do not spoil the bug.`,
+        system_instruction:
+          "You create short interview debugging problems (6-12 lines, one realistic bug). Never use emojis or preamble.",
+        generation_config: {
+          thinking_level: "low",
+        },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              language: { type: "string", enum: ["python", "sql", "bash", "dockerfile"] },
+              context: { type: "string" },
+              code: { type: "string" },
+              coachPrompt: {
+                type: "string",
+                description: "1 short direct sentence asking the candidate to find the bug. No emojis.",
+              },
+            },
+            required: ["title", "language", "context", "code", "coachPrompt"],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim() || "{}";
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (err) {
+      const { status, message } = getFriendlyApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/coach/turn-check", async (req, res) => {
+    try {
+      const { question, transcript, silenceMs, elapsedSeconds, targetSeconds } = req.body as {
+        question?: string;
+        transcript: string;
+        silenceMs: number;
+        elapsedSeconds: number;
+        targetSeconds: number;
+      };
+
+      const clean = (transcript || "").trim();
+      if (!clean) {
+        return res.json({ complete: false, reason: "No speech yet." });
+      }
+
+      // Fast local heuristic guard: obvious incomplete trailing words never interrupt
+      const lowerWords = clean.toLowerCase().replace(/[.,!?]+$/, "").split(/\s+/);
+      const lastWord = lowerWords[lowerWords.length - 1] || "";
+      const trailingHoldWords = new Set([
+        "and",
+        "or",
+        "but",
+        "so",
+        "because",
+        "since",
+        "which",
+        "that",
+        "when",
+        "while",
+        "if",
+        "to",
+        "for",
+        "with",
+        "in",
+        "on",
+        "at",
+        "of",
+        "um",
+        "uh",
+        "like",
+        "basically",
+        "actually",
+      ]);
+
+      if (trailingHoldWords.has(lastWord) && silenceMs < 4500) {
+        return res.json({
+          complete: false,
+          reason: `Holding through mid-clause pause after "${lastWord}"`,
+        });
+      }
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-3.5-flash-lite",
+        input: [
+          `Question asked: "${question || "Interview answer"}"`,
+          `Target duration: ${targetSeconds || 60}s (spoken so far: ${elapsedSeconds || 0}s, current pause: ${(silenceMs / 1000).toFixed(1)}s)`,
+          `Candidate transcript so far: "${clean}"`,
+          "",
+          "Decide as a patient human listener: Did the candidate finish their thought/answer and hand the floor back, OR are they likely pausing to think mid-answer?",
+          "Return complete: false if the sentence feels unfinished, trails off, is only 1-2 short clauses at the start of a longer answer, or sounds like a thinking pause.",
+          "Return complete: true ONLY if they clearly finished their point, said 'done' / 'that's it', or asked the coach a direct question.",
+        ].join("\n"),
+        system_instruction:
+          "You are a human-like conversational turn-taking detector. Err on the side of patience so you never interrupt someone mid-thought.",
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              complete: { type: "boolean" },
+              reason: { type: "string" },
+            },
+            required: ["complete", "reason"],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{"complete":false,"reason":"Hold"}');
+      res.json({
+        complete: Boolean(parsed.complete),
+        reason: String(parsed.reason || ""),
+      });
+    } catch {
+      // On error, fail safe by holding rather than interrupting the speaker
+      res.json({ complete: false, reason: "Holding patiently." });
+    }
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: "/ws/live" });
+
+  wss.on("connection", (clientWs: WebSocket) => {
+    let liveSession: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
+    let isClosing = false;
+    let clientManagedTurn = true;
+    let activityOpen = false;
+
+    const sendSafe = (payload: Record<string, unknown>) => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify(payload));
+      }
+    };
+
+    clientWs.on("message", async (rawData) => {
+      try {
+        const msg = JSON.parse(rawData.toString());
+
+        if (msg.type === "start") {
+          if (liveSession) {
+            try {
+              liveSession.close();
+            } catch {
+              // ignore
+            }
+          }
+
+          if (!process.env.GEMINI_API_KEY) {
+            sendSafe({
+              type: "error",
+              error: "GEMINI_API_KEY is not configured on the server.",
+            });
+            return;
+          }
+
+          const systemInstruction = buildCoachSystemInstruction({
+            role: msg.role,
+            topic: msg.topic,
+            facts: msg.facts,
+            gentleMode: msg.gentleMode,
+            mockQuestionIndex: msg.mockQuestionIndex,
+          });
+
+          const voiceName = ["Charon", "Fenrir", "Puck", "Zephyr"].includes(msg.voiceName)
+            ? msg.voiceName
+            : "Charon";
+
+          const isClientManagedTurn =
+            msg.listeningMode === "manual" || msg.listeningMode === "human";
+          clientManagedTurn = isClientManagedTurn;
+          activityOpen = false;
+
+          liveSession = await liveAi.live.connect({
+            model: "gemini-4-live",
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              realtimeInputConfig: isClientManagedTurn
+                ? {
+                    automaticActivityDetection: { disabled: true },
+                    activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
+                  }
+                : {
+                    automaticActivityDetection: {
+                      disabled: false,
+                      startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
+                      endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+                      prefixPaddingMs: 150,
+                      silenceDurationMs: 2500,
+                    },
+                    activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
+                  },
+              systemInstruction,
+            },
+            callbacks: {
+              onopen: () => {
+                sendSafe({ type: "ready" });
+              },
+              onmessage: (message: LiveServerMessage) => {
+                const content = message.serverContent;
+                if (content?.inputTranscription?.text) {
+                  sendSafe({
+                    type: "inputTranscript",
+                    text: content.inputTranscription.text,
+                  });
+                }
+                if (content?.outputTranscription?.text) {
+                  sendSafe({
+                    type: "outputTranscript",
+                    text: content.outputTranscription.text,
+                  });
+                }
+                for (const part of content?.modelTurn?.parts ?? []) {
+                  if (part.inlineData?.data) {
+                    sendSafe({
+                      type: "audio",
+                      audio: part.inlineData.data,
+                    });
+                  }
+                }
+                if (content?.interrupted) {
+                  sendSafe({ type: "interrupted" });
+                }
+                if (content?.turnComplete) {
+                  sendSafe({ type: "turnComplete" });
+                }
+              },
+              onerror: (err) => {
+                sendSafe({
+                  type: "error",
+                  error: err?.message || "Live voice connection encountered an error.",
+                });
+              },
+              onclose: () => {
+                if (!isClosing) {
+                  sendSafe({ type: "closed" });
+                }
+              },
+            },
+          });
+
+          if (msg.initialPrompt && liveSession) {
+            liveSession.sendRealtimeInput({
+              text: msg.initialPrompt,
+            });
+          }
+          return;
+        }
+
+        if (!liveSession) return;
+
+        if (msg.type === "audio" && typeof msg.audio === "string") {
+          if (!clientManagedTurn || activityOpen) {
+            liveSession.sendRealtimeInput({
+              audio: { data: msg.audio, mimeType: "audio/pcm;rate=16000" },
+            });
+          }
+        } else if (msg.type === "activityStart") {
+          if (!activityOpen) {
+            liveSession.sendRealtimeInput({ activityStart: {} });
+            activityOpen = true;
+          }
+        } else if (msg.type === "activityEnd") {
+          if (activityOpen) {
+            liveSession.sendRealtimeInput({ activityEnd: {} });
+            activityOpen = false;
+          }
+        } else if (msg.type === "text" && typeof msg.text === "string") {
+          if (clientManagedTurn) {
+            if (!activityOpen) {
+              liveSession.sendRealtimeInput({ activityStart: {} });
+            }
+            liveSession.sendRealtimeInput({ text: msg.text });
+            liveSession.sendRealtimeInput({ activityEnd: {} });
+            activityOpen = false;
+          } else {
+            liveSession.sendRealtimeInput({ text: msg.text });
+          }
+        } else if (msg.type === "context") {
+          const systemInstruction = buildCoachSystemInstruction({
+            role: msg.role,
+            topic: msg.topic,
+            facts: msg.facts,
+            gentleMode: msg.gentleMode,
+            mockQuestionIndex: msg.mockQuestionIndex,
+          });
+          liveSession.sendContextUpdate({ systemInstruction });
+          if (msg.prompt) {
+            if (clientManagedTurn) {
+              if (!activityOpen) {
+                liveSession.sendRealtimeInput({ activityStart: {} });
+              }
+              liveSession.sendRealtimeInput({ text: msg.prompt });
+              liveSession.sendRealtimeInput({ activityEnd: {} });
+              activityOpen = false;
+            } else {
+              liveSession.sendRealtimeInput({ text: msg.prompt });
+            }
+          }
+        } else if (msg.type === "stop") {
+          isClosing = true;
+          activityOpen = false;
+          liveSession.close();
+          liveSession = null;
+        }
+      } catch (err) {
+        const { message } = getFriendlyApiError(err);
+        sendSafe({ type: "error", error: message });
+      }
+    });
+
+    clientWs.on("close", () => {
+      isClosing = true;
+      if (liveSession) {
+        try {
+          liveSession.close();
+        } catch {
+          // ignore
+        }
+        liveSession = null;
+      }
+    });
+  });
+
+  if (process.env.NODE_ENV === "production") {
+    const distPath = path.resolve(__dirname, "dist");
+    app.use(express.static(distPath));
+    app.get("/{*path}", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  } else {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  }
+
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Cadence Coach server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
