@@ -427,7 +427,7 @@ export function PracticeStage({
                 >
                   <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
                     <span className="font-semibold text-slate-900">
-                      {turn.role === 'coach' ? 'Senior Coach' : 'You'}
+                      {turn.role === 'coach' ? 'Arjun' : 'You'}
                     </span>
                     <span>{turn.source === 'voice' ? 'Voice' : 'Text'}</span>
                   </div>
