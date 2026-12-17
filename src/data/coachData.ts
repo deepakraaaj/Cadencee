@@ -81,20 +81,28 @@ export const STRICT_GUARDRAILS = [
 export const PLAN_DAYS: { id: PlanDayId; label: string; summary: string }[] = [
   {
     id: 'today',
-    label: 'Today',
+    label: 'Wed 16 Dec',
     summary: 'Self-intro, explaining JRM, Python questions, and one debugging problem.',
   },
   {
     id: 'tomorrow',
-    label: 'Tomorrow',
+    label: 'Thu 17 Dec',
     summary: 'Your 2 assessment solutions, SQL, AWS (S3, Lambda, SQS), Docker, and one full mock interview with a score.',
   },
   {
     id: 'friday',
-    label: 'Friday Morning',
-    summary: 'Quick revision only. Short, calm recall before the interview.',
+    label: 'Fri 18 Dec · Interview',
+    summary: 'Interview 2:00 to 3:00 PM IST. Morning: quick revision only, short and calm recall.',
   },
 ];
+
+// Picks the plan day that matches the visitor's local calendar date.
+export function getCurrentPlanDay(now: Date = new Date()): PlanDayId {
+  const day = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+  if (day >= 20261218) return 'friday';
+  if (day === 20261217) return 'tomorrow';
+  return 'today';
+}
 
 export const PLAN_TOPICS: PlanTopic[] = [
   {

@@ -7,6 +7,7 @@ import { StudyPlanView } from './components/StudyPlanView';
 import {
   DEFAULT_PROJECT_FACTS,
   DEFAULT_ROLES,
+  getCurrentPlanDay,
   INITIAL_DEBUG_SNIPPETS,
   PLAN_TOPICS,
 } from './data/coachData';
@@ -64,8 +65,10 @@ export default function App() {
     readJsonStorage(STORAGE_KEYS.completedTopics, [])
   );
 
-  const [selectedDay, setSelectedDay] = useState<PlanDayId>('today');
-  const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(PLAN_TOPICS[0]);
+  const [selectedDay, setSelectedDay] = useState<PlanDayId>(() => getCurrentPlanDay());
+  const [selectedTopic, setSelectedTopic] = useState<PlanTopic>(
+    () => PLAN_TOPICS.find((t) => t.dayId === getCurrentPlanDay()) || PLAN_TOPICS[0]
+  );
   const [voiceName, setVoiceName] = useState<VoiceName>('Charon');
   const [listeningMode, setListeningMode] = useState<ListeningMode>('human');
   const [gentleMode, setGentleMode] = useState(false);
@@ -74,7 +77,7 @@ export default function App() {
     {
       id: 'welcome-intro',
       role: 'coach',
-      text: PLAN_TOPICS[0].starterPrompt,
+      text: selectedTopic.starterPrompt,
       timestamp: Date.now(),
       source: 'text',
     },
@@ -84,7 +87,9 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSendingTurn, setIsSendingTurn] = useState(false);
   const [isGeneratingProblem, setIsGeneratingProblem] = useState(false);
-  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(null);
+  const [debugSnippet, setDebugSnippet] = useState<DebugSnippet | null>(
+    () => INITIAL_DEBUG_SNIPPETS[selectedTopic.id] || null
+  );
   const [mockScores, setMockScores] = useState<number[]>([]);
   const [mockQuestionIndex, setMockQuestionIndex] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
