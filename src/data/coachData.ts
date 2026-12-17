@@ -115,14 +115,14 @@ export const PLAN_TOPICS: PlanTopic[] = [
   {
     id: 'projects-intro',
     trackId: 'projects',
-    title: '60-Second Self-Intro',
+    title: 'Self-Intro',
     subtitle: 'Who you are, what you built, why you fit a Python and Cloud role.',
     targetSeconds: 60,
     starterPrompt:
-      'Introduce yourself in 60 seconds. Who you are, what you built, and why you fit this Python and Cloud role.',
+      'Tell me about yourself: who you are, what you have built, and why this Python and Cloud role fits you.',
     mode: 'intro',
     briefing: `Strong shape: 1) Python backend developer, 2.5 years at KritiLabs, Chennai. 2) Two or three builds with one line each: JRM (FastAPI route-risk service for tanker drivers), NL2SQL assistant (FastAPI + LangGraph, read-only SQL guardrails), ERPNext rollout (led a small team), RFID system delivered on-site in one week. 3) A thread that ties them together: services that must not fail silently, from requirement to delivery. 4) One line on fit: Python, APIs, SQL, cloud, and road-safety data.
-Push back if it is a list of technologies, runs past 75 seconds, or has no "why I fit".`,
+Push back if it is a list of technologies, rambles, or has no "why I fit". Help him find his own thread rather than giving him lines.`,
   },
   {
     id: 'projects-jrm',
@@ -167,13 +167,13 @@ Probe: how he turned vague business needs into specs, how he changed a live syst
     subtitle: 'Explain your Python fix and defend every choice.',
     targetSeconds: 30,
     starterPrompt:
-      'Your Driving Event Log solution is on screen. Walk me through it in 30 seconds: what was wrong and how did you fix it?',
+      'Your Driving Event Log solution is on screen. Walk me through it: what was wrong, and how did you fix it?',
     mode: 'project',
     briefing: `Act as a senior engineer reviewing his take-home solution. After each answer, ask ONE follow-up. After 4-5, change one rule and ask how the code changes.
 Task: in-memory EventLog per vehicle. RECORD (DUPLICATE_EVENT if same vehicle, timestamp, type is in the log), COUNT start <= t < end (INVALID_RANGE if start > end, 0 for unknown vehicle), LATEST (last recorded wins on a tie, else NONE), PURGE before (remove all events with t < before; purged events no longer count as duplicates). Up to 200,000 commands. RECORD timestamps never decrease.
 Original bugs: duplicate check ignored event_type; COUNT used <= end with no range error; LATEST returned the first event; PURGE was not written; every command scanned all events.
 His fix: dict per vehicle; set of (vehicle, timestamp, type) for O(1) duplicate checks; timestamps never decrease so appending keeps lists sorted (key insight); COUNT = bisect_left(end) - bisect_left(start); global deque so PURGE only touches removed events; head index instead of pop(0), trimming when half the list is dead. RECORD amortised O(1), COUNT O(log n), LATEST O(1), PURGE amortised O(1) per removed event, memory O(n).
-Good 30-second answer: "Every command scanned one big list. Timestamps arrive in order, so I kept a sorted list per vehicle and used binary search for counts. A set handles duplicates, and a global queue lets purge remove only old events."
+A good short summary: "Every command scanned one big list. Timestamps arrive in order, so I kept a sorted list per vehicle and used binary search for counts. A set handles duplicates, and a global queue lets purge remove only old events."
 Follow-ups and model answers:
 - Out-of-order events? Appending breaks the sort; use bisect.insort (O(n) insert) or SortedList; the purge queue becomes a heap.
 - Why not filter the whole list on purge? O(n) per purge, too slow with many purges.
@@ -191,13 +191,13 @@ Follow-ups and model answers:
     subtitle: 'Explain your PostgreSQL query and its trade-offs.',
     targetSeconds: 20,
     starterPrompt:
-      'Your leaderboard query is on screen. Explain it in 20 seconds: how does it get the harsh events per vehicle for November?',
+      'Your leaderboard query is on screen. Talk me through how it gets the harsh events per vehicle for November.',
     mode: 'project',
     briefing: `Act as a senior engineer reviewing his SQL. After each answer, ask ONE follow-up. After 4-5, change the requirement.
 Tables: fleets(fleet_id PK, name unique), vehicles(vehicle_id PK, fleet_id, plate unique), driving_events(event_id PK, vehicle_id, event_type in HARSH_BRAKE / HARSH_TURN / SPEEDING / PHONE_USE, occurred_at TIMESTAMP).
 Task: for fleet 'Chennai Cabs', count HARSH_BRAKE + HARSH_TURN events per vehicle in November 2026 (half-open range), only vehicles with at least 2, return plate and harsh_events, sort by harsh_events DESC then plate ASC.
 Why each part: JOINs because the fleet name is in fleets and events link to vehicles; WHERE filters rows before grouping; >= 1 Nov and < 1 Dec includes all of 30 Nov, BETWEEN would include 1 Dec 00:00:00, and comparing the raw column keeps an index usable; GROUP BY one row per vehicle; HAVING filters after counting; ORDER BY with plate as tie-breaker.
-Good 20-second answer: "I joined the three tables, filtered by fleet, event type and a half-open November range, grouped per vehicle, kept counts of 2 or more with HAVING, and sorted by count then plate."
+A good short summary: "I joined the three tables, filtered by fleet, event type and a half-open November range, grouped per vehicle, kept counts of 2 or more with HAVING, and sorted by count then plate."
 Follow-ups and model answers:
 - Which index helps? driving_events(vehicle_id, occurred_at), optionally partial on the two harsh types, and vehicles(fleet_id).
 - Vehicles with zero events must show? LEFT JOIN, move event filters into the ON clause, COUNT(e.event_id), remove HAVING.
@@ -418,7 +418,7 @@ Follow-ups and model answers:
     subtitle: '5 questions across all tracks, then an honest score.',
     targetSeconds: 60,
     starterPrompt:
-      'Practice round. Five questions, one at a time, scored at the end. Question 1: give me your 60-second intro for this Python and Cloud role.',
+      'Practice round. Five questions, one at a time, with a score at the end. First one: tell me about yourself and the work you are proudest of.',
     mode: 'mock',
     briefing: `Use these 5 in order, each with one follow-up: 1) self-intro, 2) a JRM or NL2SQL "why did you build it that way" question, 3) an optimization question with Big-O, 4) a Python plus AWS question (S3, Lambda, SQS or IAM), 5) the assessment: Event Log or SQL leaderboard follow-up. Score how he reasons, justifies, and recovers, not only correctness.`,
   },
@@ -426,12 +426,12 @@ Follow-ups and model answers:
     id: 'rounds-recall',
     trackId: 'rounds',
     title: 'Fast Recall',
-    subtitle: 'Short, calm answers to warm up.',
+    subtitle: 'Short, calm questions to warm up.',
     targetSeconds: 30,
     starterPrompt:
-      'Fast recall. In 20 seconds: what is JRM, and why does "not checked" matter more than "safe"?',
+      'Quick one to warm up: what is JRM, and why does "not checked" matter more than "safe"?',
     mode: 'revision',
-    briefing: `Rapid, short questions, one at a time, each answerable in 20-30 seconds: JRM in one line; NL2SQL in one line; why asyncio.gather; why a set over a list; N+1 and the fix; SQS at-least-once and idempotency; IAM role vs access keys; COPY order in a Dockerfile; half-open time ranges; Event Log key insight. Keep the tone light and build momentum.`,
+    briefing: `Short questions, one at a time, each answerable in a few sentences: JRM in one line; NL2SQL in one line; why asyncio.gather; why a set over a list; N+1 and the fix; SQS at-least-once and idempotency; IAM role vs access keys; COPY order in a Dockerfile; half-open time ranges; Event Log key insight. Keep the tone light and build momentum.`,
   },
 ];
 

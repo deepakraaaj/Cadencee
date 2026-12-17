@@ -14,18 +14,11 @@ interface CallStageProps {
   liveInputPreview: string;
   liveOutputPreview: string;
   statusLabel: string;
-  elapsedSeconds: number;
   onToggleLive: () => void;
   onToggleMute: () => void;
   onFinishSpeaking: () => void;
   onInterruptCoach: () => void;
   onHearQuestionAloud: () => void;
-}
-
-function formatSeconds(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function ControlButton({
@@ -76,7 +69,6 @@ export function CallStage({
   liveInputPreview,
   liveOutputPreview,
   statusLabel,
-  elapsedSeconds,
   onToggleLive,
   onToggleMute,
   onFinishSpeaking,
@@ -85,19 +77,8 @@ export function CallStage({
 }: CallStageProps) {
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState('');
-  const [callSeconds, setCallSeconds] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-
-  // Call duration, like a real call clock.
-  useEffect(() => {
-    if (!isLiveConnected) {
-      setCallSeconds(0);
-      return;
-    }
-    const id = window.setInterval(() => setCallSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [isLiveConnected]);
 
   // Camera is a local self-view only; the video is never sent anywhere.
   const stopCamera = () => {
@@ -132,8 +113,6 @@ export function CallStage({
 
   const youSpeaking = isLiveConnected && !isMuted && !coachSpeaking && micLevel > 0.02;
   const ringScale = youSpeaking ? 1 + Math.min(0.25, micLevel * 2) : 1;
-  const targetRatio = Math.min(100, Math.round((elapsedSeconds / topic.targetSeconds) * 100));
-  const isOverTarget = elapsedSeconds > topic.targetSeconds;
 
   const caption = liveOutputPreview
     ? { who: 'Coach', text: liveOutputPreview }
@@ -148,29 +127,12 @@ export function CallStage({
           <p className="text-sm font-medium truncate">{topic.title}</p>
           <p className="text-xs text-slate-400 truncate">{statusLabel}</p>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          {isLiveConnected && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-300 font-mono tabular-nums">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
-              {formatSeconds(callSeconds)}
-            </span>
-          )}
-          <span
-            className={`text-xs font-mono tabular-nums px-2 py-1 rounded-md ${
-              isOverTarget ? 'bg-amber-500/20 text-amber-300' : 'bg-white/10 text-slate-200'
-            }`}
-            title="Your answer time against the target"
-          >
-            Answer {formatSeconds(elapsedSeconds)} / {formatSeconds(topic.targetSeconds)}
+        {isLiveConnected && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 shrink-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+            Connected
           </span>
-        </div>
-      </div>
-
-      <div className="h-1 bg-white/5">
-        <div
-          className={`h-full transition-all duration-300 ${isOverTarget ? 'bg-amber-400' : 'bg-blue-500'}`}
-          style={{ width: `${targetRatio}%` }}
-        />
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4">
@@ -230,7 +192,7 @@ export function CallStage({
         {cameraError && <p className="text-xs text-amber-300 mt-2">{cameraError}</p>}
         {!isLiveConnected && !isConnecting && (
           <p className="text-xs text-slate-400 mt-2">
-            Join the call to talk out loud. You can also type below. Your camera stays on your screen only.
+            Join the call and talk it through in your own words. Ask anything, any time. Your camera stays on your screen only.
           </p>
         )}
       </div>

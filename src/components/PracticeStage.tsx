@@ -8,12 +8,14 @@ import {
   Send,
   SkipForward,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CallStage } from './CallStage';
 import { DebugWorkbench } from './DebugWorkbench';
 import { FeedbackDeck } from './FeedbackDeck';
 import { PLAN_TRACKS, PLAN_TOPICS } from '../data/coachData';
+import type { Notice } from '../App';
 import {
   ChatTurn,
   CoachAction,
@@ -22,6 +24,7 @@ import {
   ListeningMode,
   TrackId,
   PlanTopic,
+  RevisitItem,
   RoleProfile,
   VoiceName,
 } from '../types/coach';
@@ -55,7 +58,10 @@ interface PracticeStageProps {
   liveInputPreview: string;
   liveOutputPreview: string;
   listeningHint: string;
-  elapsedSeconds: number;
+  notices: Notice[];
+  onDismissNotice: (id: string) => void;
+  revisit: RevisitItem[];
+  onRemoveRevisit: (id: string) => void;
   turns: ChatTurn[];
   latestFeedback: CoachingFeedback | null;
   isAnalyzing: boolean;
@@ -101,7 +107,10 @@ export function PracticeStage({
   liveInputPreview,
   liveOutputPreview,
   listeningHint,
-  elapsedSeconds,
+  notices,
+  onDismissNotice,
+  revisit,
+  onRemoveRevisit,
   turns,
   latestFeedback,
   isAnalyzing,
@@ -347,13 +356,47 @@ export function PracticeStage({
             liveInputPreview={liveInputPreview}
             liveOutputPreview={liveOutputPreview}
             statusLabel={voiceStateLabel}
-            elapsedSeconds={elapsedSeconds}
             onToggleLive={onToggleLive}
             onToggleMute={onToggleMute}
             onFinishSpeaking={onFinishSpeaking}
             onInterruptCoach={onInterruptCoach}
             onHearQuestionAloud={onHearQuestionAloud}
           />
+
+          {notices.length > 0 && (
+            <div aria-live="polite" className="space-y-2">
+              {notices.map((n) => (
+                <div
+                  key={n.id}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-900"
+                >
+                  <span>{n.text}</span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {n.undo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          n.undo?.();
+                          onDismissNotice(n.id);
+                        }}
+                        className="text-xs font-medium underline"
+                      >
+                        Undo
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDismissNotice(n.id)}
+                      aria-label="Dismiss"
+                      className="text-blue-700 hover:text-blue-900"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {debugSnippet && (
             <DebugWorkbench
@@ -377,25 +420,27 @@ export function PracticeStage({
                     <span className="font-semibold text-slate-900">
                       {turn.role === 'coach' ? 'Senior Coach' : 'You'}
                     </span>
-                    <div className="flex items-center gap-2 font-mono tabular-nums">
-                      <span>{turn.source === 'voice' ? 'Voice' : 'Text'}</span>
-                      {turn.wpm && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{turn.wpm} WPM</span>
-                        </>
-                      )}
-                      {turn.durationSeconds && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{turn.durationSeconds}s</span>
-                        </>
-                      )}
-                    </div>
+                    <span>{turn.source === 'voice' ? 'Voice' : 'Text'}</span>
                   </div>
                   <p className="text-[15px] text-slate-800 leading-relaxed whitespace-pre-wrap">
                     {turn.text}
                   </p>
+                  {turn.sources && turn.sources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[11px] text-slate-500">Checked against:</span>
+                      {turn.sources.map((s) => (
+                        <a
+                          key={s.url}
+                          href={s.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded px-1.5 py-0.5 hover:underline max-w-[220px] truncate"
+                        >
+                          {s.title || new URL(s.url).hostname}
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
 
@@ -524,11 +569,50 @@ export function PracticeStage({
           </section>
         </div>
 
-        <div className="lg:col-span-5 lg:sticky lg:top-24">
+        <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-5">
+          {revisit.length > 0 && (
+            <section aria-label="Revisit list" className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">Revisit</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Things you found tricky or asked about. The coach brings them back.
+                </p>
+              </div>
+              <ul className="divide-y divide-slate-100">
+                {revisit.slice(0, 6).map((r) => (
+                  <li key={r.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900">{r.concept}</p>
+                      {r.note && <p className="text-xs text-slate-500 mt-0.5">{r.note}</p>}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isSendingTurn}
+                        onClick={() =>
+                          onQuickAction('doubt', `Can we go over "${r.concept}" again? Explain it simply, then check I understand.`)
+                        }
+                        className="text-xs font-medium text-blue-700 hover:underline disabled:opacity-50"
+                      >
+                        Go over it
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveRevisit(r.id)}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                      >
+                        Got it
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <FeedbackDeck
             feedback={latestFeedback}
             isAnalyzing={isAnalyzing}
-            targetSeconds={selectedTopic.targetSeconds}
             isMockMode={selectedTopic.mode === 'mock'}
             mockScores={mockScores}
             onPracticeAgain={onPracticeAgain}
