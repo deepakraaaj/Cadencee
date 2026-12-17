@@ -31,6 +31,7 @@ export interface PlanTopic {
   targetSeconds: number;
   starterPrompt: string;
   mode: 'intro' | 'project' | 'technical' | 'debug' | 'mock' | 'revision';
+  briefing?: string;
 }
 
 export interface DebugSnippet {
